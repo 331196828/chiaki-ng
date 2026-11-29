@@ -32,6 +32,10 @@ QmlController::QmlController(Controller *c, uint32_t shortcut, QObject *t, QObje
 {
     repeat_timer = new QTimer(this);
     connect(repeat_timer, &QTimer::timeout, this, [this]() {
+        if(target && target->property("veyraBridgeActive").toBool()) {
+            repeat_timer->stop();
+            return;
+        }
         if (!repeat_running++)
             repeat_timer->start(80);
         sendKey(pressed_key);
@@ -42,6 +46,11 @@ QmlController::QmlController(Controller *c, uint32_t shortcut, QObject *t, QObje
     connect(controller, &Controller::StateChanged, this, [this]() {
         auto state = controller->GetState();
         auto buttons = state.buttons;
+        if(target && target->property("veyraBridgeActive").toBool()) {
+            repeat_timer->stop();
+            old_buttons = buttons;
+            return;
+        }
 
         if (state.left_x > 30000)
             buttons |= CHIAKI_CONTROLLER_BUTTON_DPAD_RIGHT;

@@ -1119,6 +1119,7 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
 
     try {
         session = new StreamSession(session_info, this);
+        window->setProperty("veyraBridgeActive", settings->GetVeyraBridgeEnabled());
     } catch (const Exception &e) {
         emit error(tr("Stream failed"), tr("Failed to initialize Stream Session: %1").arg(e.what()));
         return;
@@ -1194,6 +1195,7 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
         }
 
         teardownSession();
+        window->setProperty("veyraBridgeActive", bridge_retry);
         emit sessionChanged(session);
 
         sleep_inhibit->release();
@@ -1681,6 +1683,7 @@ void QmlBackend::stopSession(bool sleep)
 {
     bridge_stop_requested = true;
     ++bridge_reconnect_generation;
+    window->setProperty("veyraBridgeActive", false);
     if (!session)
         return;
 

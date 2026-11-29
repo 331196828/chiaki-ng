@@ -171,3 +171,10 @@ install(TARGETS chiaki
 install(FILES chiaking.desktop DESTINATION share/applications)
 install(FILES chiaking.png DESTINATION share/icons/hicolor/512x512/apps)
 install(FILES io.github.streetpea.Chiaki4deck.appdata.xml DESTINATION share/metainfo)
+
+if(CHIAKI_ENABLE_TESTS)
+    add_executable(chiaki-bridge-tests tests/bridgecontrollerselection.cpp)
+    target_include_directories(chiaki-bridge-tests PRIVATE include)
+    target_link_libraries(chiaki-bridge-tests Qt::Core)
+    add_test(NAME bridge-controller-selection COMMAND chiaki-bridge-tests)
+endif()

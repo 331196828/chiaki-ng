@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
 
 #include <streamsession.h>
+#include "bridgecontrollerselection.h"
 #include <settings.h>
 #include <controllermanager.h>
 
@@ -316,6 +317,12 @@ StreamSessionConnectInfo::StreamSessionConnectInfo(
 	// Override only this session; preserve the normal Remote Play preferences.
 	this->audio_video_disabled = settings->GetVeyraBridgeEnabled()
 		? CHIAKI_AUDIO_VIDEO_DISABLED : settings->GetAudioVideoDisabled();
+	if(settings->GetVeyraBridgeEnabled())
+	{
+		chiaki_connect_video_profile_preset(&video_profile, CHIAKI_VIDEO_RESOLUTION_PRESET_360p, CHIAKI_VIDEO_FPS_PRESET_30);
+		this->enable_dualsense = false;
+		this->start_mic_unmuted = false;
+	}
 	this->haptic_override = settings->GetHapticOverride();
 #if CHIAKI_GUI_ENABLE_STEAMDECK_NATIVE
 	this->enable_steamdeck_haptics = settings->GetSteamDeckHapticsEnabled();
@@ -1177,7 +1184,12 @@ void StreamSession::UpdateGamepads()
 			CHIAKI_LOGI(log.GetChiakiLog(), "Controller %d disconnected", controller->GetDeviceID());
 			controllers.remove(controller_id);
 			if(veyra_bridge && veyra_controller_id == controller_id)
+			{
 				veyra_controller_id = -1;
+				ChiakiControllerState idle;
+				chiaki_controller_state_set_idle(&idle);
+				chiaki_session_set_controller_state(&session, &idle);
+			}
 			if (controller->IsDualSense() || controller->IsDualSenseEdge())
 			{
 				DisconnectHaptics();
@@ -1340,14 +1352,13 @@ void StreamSession::SendFeedbackState()
 		// Pin one SDL instance for the session. Never merge other pads or keyboard input.
 		if(veyra_controller_id < 0)
 		{
+			QList<BridgeControllerDevice> devices;
 			for(auto controller : controllers)
 			{
-				if(!controller->IsConnected() || (!veyra_controller_guid.isEmpty()
-					&& controller->GetGUIDString() != veyra_controller_guid))
-					continue;
-				if(veyra_controller_id < 0 || controller->GetDeviceID() < veyra_controller_id)
-					veyra_controller_id = controller->GetDeviceID();
+				if(controller->IsConnected())
+					devices.append({controller->GetDeviceID(), controller->GetGUIDString()});
 			}
+			veyra_controller_id = SelectBridgeController(devices, veyra_controller_guid, -1);
 			if(veyra_controller_id >= 0)
 			{
 				veyra_controller_guid = controllers.value(veyra_controller_id)->GetGUIDString();

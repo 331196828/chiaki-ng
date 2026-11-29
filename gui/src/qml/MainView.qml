@@ -16,8 +16,7 @@ Pane {
         modal: true
         standardButtons: Dialog.Close
         onOpened: bridgeDevice.currentIndex = bridgeDevice.indexOfValue(Chiaki.settings.veyraControllerGuid)
-        ColumnLayout {
-            anchors.fill: parent
+        contentItem: ColumnLayout {
             Switch {
                 text: "Veyra 手柄桥接模式（实验）"
                 checked: Chiaki.settings.veyraBridgeEnabled
@@ -41,7 +40,7 @@ Pane {
                 visible: Chiaki.settings.veyraBridgeEnabled
                 text: "开始桥接"
                 enabled: !!hostsView.currentItem && !Chiaki.session
-                onClicked: hostsView.currentItem.connectToHost()
+                onClicked: { bridgeDialog.close(); hostsView.currentItem.connectToHost(); }
             }
             Button {
                 visible: Chiaki.settings.veyraBridgeEnabled

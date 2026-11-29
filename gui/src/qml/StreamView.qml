@@ -10,6 +10,7 @@ import "controls" as C
 
 Item {
     id: view
+    readonly property int effectiveAudioVideoDisabled: Chiaki.settings.veyraBridgeEnabled ? 3 : Chiaki.settings.audioVideoDisabled
 
     Pane {
         visible: Chiaki.settings.veyraBridgeEnabled
@@ -39,7 +40,7 @@ Item {
     property list<Item> restoreFocusItems
     readonly property bool useSeparateMenuWindow: Chiaki.window.runtimeRendererBackend === 1
     readonly property int streamMenuHeight: 200
-    readonly property bool streamStatsVisible: Chiaki.settings.showStreamStats && Chiaki.session && !(menuController.open || menuController.closing) && !sessionLoading && !sessionError && !(Chiaki.settings.audioVideoDisabled & 0x02)
+    readonly property bool streamStatsVisible: Chiaki.settings.showStreamStats && Chiaki.session && !(menuController.open || menuController.closing) && !sessionLoading && !sessionError && !(view.effectiveAudioVideoDisabled & 0x02)
     property int separateMenuX: 0
     property int separateMenuY: 0
     property int separateMenuWidth: 0
@@ -104,7 +105,7 @@ Item {
         sessionError = false;
         errorTitleLabel.text = "";
         errorTextLabel.text = "";
-        sessionLoading = !(Chiaki.window.loadingTransitionComplete || (Chiaki.settings.audioVideoDisabled & 0x02));
+        sessionLoading = !(Chiaki.window.loadingTransitionComplete || (view.effectiveAudioVideoDisabled & 0x02));
     }
     StackView.onDeactivated: Chiaki.window.keepVideo = false
 
@@ -167,7 +168,7 @@ Item {
         id: loadingView
         anchors.fill: parent
         color: "black"
-        opacity: sessionError || sessionLoading || (Chiaki.settings.audioVideoDisabled & 0x02) ? 1.0 : 0.0
+        opacity: sessionError || sessionLoading || (view.effectiveAudioVideoDisabled & 0x02) ? 1.0 : 0.0
         visible: opacity
 
         Behavior on opacity { NumberAnimation { duration: 250 } }
@@ -198,14 +199,14 @@ Item {
                 text: {
                     if(Chiaki.settings.dpadTouchEnabled)
                     {
-                        if(Chiaki.settings.audioVideoDisabled == 0x01)
+                        if(view.effectiveAudioVideoDisabled == 0x01)
                             qsTr("Audio Disabled in settings\n") + qsTr("Press %1 to open stream menu").arg(Chiaki.controllers.length ? Chiaki.settings.stringForStreamMenuShortcut() : "Ctrl+O") + "\n" + qsTr("Press %1 to toggle between regular dpad and dpad touch").arg(Chiaki.settings.stringForDpadShortcut())
                         else
                             qsTr("Press %1 to open stream menu").arg(Chiaki.controllers.length ? Chiaki.settings.stringForStreamMenuShortcut() : "Ctrl+O") + "\n" + qsTr("Press %1 to toggle between regular dpad and dpad touch").arg(Chiaki.settings.stringForDpadShortcut())
                     }
                     else
                     {
-                        if(Chiaki.settings.audioVideoDisabled == 0x01)
+                        if(view.effectiveAudioVideoDisabled == 0x01)
                             qsTr("Audio Disabled in settings\n") + qsTr("Press %1 to open stream menu").arg(Chiaki.controllers.length ? Chiaki.settings.stringForStreamMenuShortcut() : "Ctrl+O")
                         else
                             qsTr("Press %1 to open stream menu").arg(Chiaki.controllers.length ? Chiaki.settings.stringForStreamMenuShortcut() : "Ctrl+O")
@@ -220,9 +221,9 @@ Item {
                     bottom: spinner.top
                     horizontalCenter: spinner.horizontalCenter
                 }
-                text: (Chiaki.settings.audioVideoDisabled & 0x01) ? qsTr("Audio and Video Disabled") : qsTr("Video Disabled")
+                text: (view.effectiveAudioVideoDisabled & 0x01) ? qsTr("Audio and Video Disabled") : qsTr("Video Disabled")
                 font.pixelSize: 24
-                visible: !sessionLoading && !sessionError && (Chiaki.settings.audioVideoDisabled & 0x02)
+                visible: !sessionLoading && !sessionError && (view.effectiveAudioVideoDisabled & 0x02)
             }
 
             Label {
@@ -234,8 +235,8 @@ Item {
                 }
                 horizontalAlignment: Text.AlignHCenter
                 font.pixelSize: 20
-                text: (Chiaki.settings.audioVideoDisabled & 0x01) ? qsTr("You have disabled audio and video in your settings.\nTo re-enable change Audio/Video to Audio and Video Enabled in the General tab of the settings.") : qsTr("You have disabled video in your settings.\nTo re-enable change Audio/Video to Audio and Video Enabled in the General tab of the settings.")
-                visible: !sessionLoading && !sessionError && (Chiaki.settings.audioVideoDisabled & 0x02)
+                text: (view.effectiveAudioVideoDisabled & 0x01) ? qsTr("You have disabled audio and video in your settings.\nTo re-enable change Audio/Video to Audio and Video Enabled in the General tab of the settings.") : qsTr("You have disabled video in your settings.\nTo re-enable change Audio/Video to Audio and Video Enabled in the General tab of the settings.")
+                visible: !sessionLoading && !sessionError && (view.effectiveAudioVideoDisabled & 0x02)
             }
 
             Label {
@@ -1253,7 +1254,7 @@ Item {
                 sessionError = false;
                 errorTitleLabel.text = "";
                 errorTextLabel.text = "";
-                sessionLoading = !(Chiaki.window.loadingTransitionComplete || (Chiaki.settings.audioVideoDisabled & 0x02));
+                sessionLoading = !(Chiaki.window.loadingTransitionComplete || (view.effectiveAudioVideoDisabled & 0x02));
             }
         }
 
@@ -1297,7 +1298,7 @@ Item {
                 Chiaki.window.noteLoadingTransitionComplete();
                 Chiaki.window.requestOverlayUpdate();
             } else if (Chiaki.session) {
-                sessionLoading = !(Chiaki.settings.audioVideoDisabled & 0x02);
+                sessionLoading = !(view.effectiveAudioVideoDisabled & 0x02);
             }
         }
 
@@ -1320,7 +1321,7 @@ Item {
         target: Chiaki.session
 
         function onConnectedChanged() {
-            if (Chiaki.settings.audioVideoDisabled & 0x02)
+            if (view.effectiveAudioVideoDisabled & 0x02)
                 sessionLoading = false;
         }
     }
