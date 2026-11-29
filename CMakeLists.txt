@@ -274,12 +274,16 @@ else()
 	message(STATUS "Setsu disabled")
 endif()
 
+if(CHIAKI_ENABLE_TESTS)
+	enable_testing()
+	# Enable testing before entering the GUI directory so bridge tests are registered.
+endif()
+
 if(CHIAKI_ENABLE_GUI)
 	add_subdirectory(gui)
 endif()
 
 if(CHIAKI_ENABLE_TESTS)
-	enable_testing()
 	add_subdirectory(test)
 endif()
 
