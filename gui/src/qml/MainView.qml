@@ -14,7 +14,10 @@ Pane {
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 540)
         modal: true
-        standardButtons: Dialog.Close
+        footer: DialogButtonBox {
+            Button { text: "关闭"; DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
+            onRejected: bridgeDialog.close()
+        }
         onOpened: bridgeDevice.currentIndex = bridgeDevice.indexOfValue(Chiaki.settings.veyraControllerGuid)
         contentItem: ColumnLayout {
             Switch {
