@@ -1846,7 +1846,7 @@ bool QmlBackend::sendWakeup(const QString &host, const QByteArray &regist_key, b
 
 void QmlBackend::setAllowJoystickBackgroundEvents()
 {
-    ControllerManager::GetInstance()->SetAllowJoystickBackgroundEvents(settings->GetAllowJoystickBackgroundEvents());
+    ControllerManager::GetInstance()->SetAllowJoystickBackgroundEvents(settings->GetVeyraBridgeEnabled() || settings->GetAllowJoystickBackgroundEvents());
 }
 
 void QmlBackend::setIsAppActive()

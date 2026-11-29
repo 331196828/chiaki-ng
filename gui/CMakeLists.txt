@@ -7,7 +7,7 @@ if(APPLE)
 	enable_language(OBJCXX)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Concurrent Svg Qml Quick Widgets)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Concurrent Svg Qml Quick Widgets LinguistTools)
 if(Qt6_VERSION VERSION_GREATER_EQUAL "6.10.0")
 	find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
 endif()
@@ -105,6 +105,18 @@ if(CHIAKI_ENABLE_CLI)
 endif()
 
 target_link_libraries(chiaki Qt::Core Qt::Gui Qt::GuiPrivate Qt::Concurrent Qt::Svg Qt::Qml Qt::Quick Qt::Widgets)
+
+# Keep translations embedded in the application so the Windows installer remains
+# self-contained. English remains the fallback whenever a translation is absent.
+file(GLOB_RECURSE CHIAKI_QML_TRANSLATION_SOURCES CONFIGURE_DEPENDS
+	"${CMAKE_CURRENT_SOURCE_DIR}/src/qml/*.qml")
+qt_add_translations(chiaki
+	TS_FILES
+		${CMAKE_CURRENT_SOURCE_DIR}/translations/chiaki_zh_CN.ts
+	SOURCES
+		${CHIAKI_QML_TRANSLATION_SOURCES}
+	RESOURCE_PREFIX "/i18n"
+)
 if (${Qt6DBus_FOUND} AND NOT WIN32)
 	target_link_libraries(chiaki Qt::DBus)
 if (NOT APPLE)

@@ -5,6 +5,7 @@
 class QmlSettings : public QObject
 {
     Q_OBJECT
+    Q_PROPERTY(bool veyraBridgeEnabled READ veyraBridgeEnabled WRITE setVeyraBridgeEnabled NOTIFY veyraBridgeEnabledChanged)
     Q_PROPERTY(bool remotePlayAsk READ remotePlayAsk WRITE setRemotePlayAsk NOTIFY remotePlayAskChanged)
     Q_PROPERTY(bool addSteamShortcutAsk READ addSteamShortcutAsk WRITE setAddSteamShortcutAsk NOTIFY addSteamShortcutAskChanged)
     Q_PROPERTY(bool hideCursor READ hideCursor WRITE setHideCursor NOTIFY hideCursorChanged)
@@ -163,6 +164,13 @@ class QmlSettings : public QObject
     Q_PROPERTY(float placeboToneMappingContrastSmoothness READ placeboToneMappingContrastSmoothness WRITE setPlaceboToneMappingContrastSmoothness NOTIFY placeboToneMappingContrastSmoothnessChanged)
 
 public:
+    bool veyraBridgeEnabled() const { return settings->GetVeyraBridgeEnabled(); }
+    void setVeyraBridgeEnabled(bool enabled) {
+        if (enabled == veyraBridgeEnabled()) return;
+        settings->SetVeyraBridgeEnabled(enabled);
+        emit veyraBridgeEnabledChanged();
+        emit allowJoystickBackgroundEventsChanged();
+    }
     QmlSettings(Settings *settings, QObject *parent = nullptr);
 
     int resolutionLocalPS4() const;
@@ -612,6 +620,7 @@ public:
     Q_INVOKABLE QString stringForStreamMenuShortcut() const;
 
 signals:
+    void veyraBridgeEnabledChanged();
     void resolutionLocalPS4Changed();
     void resolutionRemotePS4Changed();
     void resolutionLocalPS5Changed();

@@ -38,8 +38,10 @@ int main(int argc, char *argv[]) { return real_main(argc, argv); }
 #endif
 
 #include <QCommandLineParser>
+#include <QLocale>
 #include <QMap>
 #include <QSurfaceFormat>
+#include <QTranslator>
 
 Q_DECLARE_METATYPE(ChiakiLogLevel)
 Q_DECLARE_METATYPE(ChiakiRegistEventType)
@@ -76,7 +78,7 @@ int real_main(int argc, char *argv[])
 	QGuiApplication::setOrganizationName("Chiaki");
 	QGuiApplication::setApplicationName("Chiaki");
 	QGuiApplication::setApplicationVersion(CHIAKI_VERSION);
-	QGuiApplication::setApplicationDisplayName("chiaki-ng");
+	QGuiApplication::setApplicationDisplayName("千秋-ng");
 #if defined(Q_OS_MACOS)
 	// Use a plain CAMetalLayer for Vulkan windows. Qt's own layer presents in step with each
 	// live resize, but our swapchain presents from the render thread, so every resize step
@@ -142,6 +144,13 @@ int real_main(int argc, char *argv[])
 	QtWebEngineQuick::initialize();
 #endif
 	QApplication app(argc, argv);
+
+	// The custom Chinese build ships its catalog as an embedded resource.  Keep
+	// this translator alive for the lifetime of the application; untranslated
+	// strings transparently fall back to the upstream English text.
+	QTranslator chinese_translator;
+	if(chinese_translator.load(QLocale("zh_CN"), "chiaki", "_", ":/i18n"))
+		app.installTranslator(&chinese_translator);
 
 #ifdef Q_OS_MACOS
 	QGuiApplication::setWindowIcon(QIcon(":/icons/chiaking_macos.svg"));

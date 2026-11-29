@@ -238,6 +238,8 @@ class Settings : public QObject
 
 		QMap<QString, QString> GetPlaceboValues();
 
+		bool GetVeyraBridgeEnabled() const { return settings.value("settings/veyra_bridge_enabled", false).toBool(); }
+		void SetVeyraBridgeEnabled(bool enabled) { settings.setValue("settings/veyra_bridge_enabled", enabled); }
 		ChiakiDisableAudioVideo GetAudioVideoDisabled() const       { return static_cast<ChiakiDisableAudioVideo>(settings.value("settings/audio_video_disabled", 0).toInt()); }
 		void SetAudioVideoDisabled(ChiakiDisableAudioVideo disabled) { settings.setValue("settings/audio_video_disabled", disabled); }
 

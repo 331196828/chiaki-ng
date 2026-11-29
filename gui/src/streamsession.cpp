@@ -313,7 +313,9 @@ StreamSessionConnectInfo::StreamSessionConnectInfo(
 	this->port_guess_count = settings->GetPortGuessCount();
 	this->port_guess_socket_count = settings->GetPortGuessSocketCount();
 	this->packet_loss_max = settings->GetPacketLossReportedMax();
-	this->audio_video_disabled = settings->GetAudioVideoDisabled();
+	// Override only this session; preserve the normal Remote Play preferences.
+	this->audio_video_disabled = settings->GetVeyraBridgeEnabled()
+		? CHIAKI_AUDIO_VIDEO_DISABLED : settings->GetAudioVideoDisabled();
 	this->haptic_override = settings->GetHapticOverride();
 #if CHIAKI_GUI_ENABLE_STEAMDECK_NATIVE
 	this->enable_steamdeck_haptics = settings->GetSteamDeckHapticsEnabled();
