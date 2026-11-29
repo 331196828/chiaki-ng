@@ -2431,7 +2431,7 @@ void QmlBackend::updateDiscoveryHosts()
 
 void QmlBackend::prepareStartupPresentation(bool present_warmup)
 {
-    if (!window)
+    if (!window || settings->GetVeyraBridgeEnabled())
         return;
 
     const auto &connect_info = session_info;
@@ -2443,7 +2443,7 @@ void QmlBackend::prepareStartupPresentation(bool present_warmup)
 
 void QmlBackend::applyStartupWindowSizing()
 {
-    if (!window)
+    if (!window || settings->GetVeyraBridgeEnabled())
         return;
 
     const auto &connect_info = session_info;
