@@ -12,6 +12,17 @@
     </context>
     <context>
         <name>MainView</name>
+        <message><source>Would you like to either create a new non-Steam game for chiaki-ng
+or update an existing non-Steam game with the official artwork and controller layout?</source><translation>是否为千秋创建新的 Steam 非 Steam 游戏快捷方式，
+或使用官方封面与手柄布局更新现有快捷方式？</translation></message>
+        <message><source>(Note: If you select no now and want to do this later, click the button or press R3 from the main menu.)</source><translation>（现在选择“否”也没关系，之后可点击主界面按钮或按 R3 设置。）</translation></message>
+        <message><source>Would you like to connect to PSN?
+This enables:
+- Automatic registration
+- Playing outside of your home network without port forwarding?</source><translation>是否连接 PSN？连接后可：
+- 自动注册主机
+- 无需端口转发，在家庭网络以外远程游玩</translation></message>
+        <message><source>(Note: If you select no now and want to do this later, go to the Config section of the settings.)</source><translation>（如需稍后设置，可进入“设置 → 配置”。）</translation></message>
         <message><source>Quit</source><translation>退出</translation></message>
         <message><source>Are you sure you want to quit?</source><translation>确定要退出吗？</translation></message>
         <message><source>Create Steam Shortcut</source><translation>创建 Steam 快捷方式</translation></message>
