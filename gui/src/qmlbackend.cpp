@@ -32,6 +32,8 @@
 #include <QDesktopServices>
 #include <QtConcurrent>
 #include <QTimer>
+#include <QSystemTrayIcon>
+#include <QMenu>
 
 extern "C" {
 #include <chiaki/time.h>
@@ -970,6 +972,8 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
     }
 
     session_info = connect_info;
+    bridge_stop_requested = false;
+    ++bridge_reconnect_generation;
     window->setStreamMaxFPS(connect_info.video_profile.max_fps);
     disable_zero_copy = !settings->GetUseZeroCopy();
     {
@@ -1164,7 +1168,15 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
         if (session != session_for_connections)
             return;
 
-        if (chiaki_quit_reason_is_error(reason)) {
+        const bool bridge_retry = settings->GetVeyraBridgeEnabled()
+            && settings->GetVeyraAutoReconnect() && !bridge_stop_requested
+            && session_info.duid.isEmpty()
+            && (reason == CHIAKI_QUIT_REASON_CTRL_CONNECT_FAILED
+                || reason == CHIAKI_QUIT_REASON_CTRL_CONNECTION_REFUSED
+                || reason == CHIAKI_QUIT_REASON_SESSION_REQUEST_CONNECTION_REFUSED
+                || reason == CHIAKI_QUIT_REASON_STREAM_CONNECTION_UNKNOWN
+                || reason == CHIAKI_QUIT_REASON_STREAM_CONNECTION_REMOTE_DISCONNECTED);
+        if (chiaki_quit_reason_is_error(reason) && !bridge_retry) {
             QString m = tr("Chiaki Session has quit") + ":\n" + chiaki_quit_reason_string(reason);
             if (!reason_str.isEmpty())
                 m += "\n" + tr("Reason") + ": \"" + reason_str + "\"";
@@ -1186,6 +1198,16 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
 
         sleep_inhibit->release();
         setDiscoveryEnabled(true);
+        if(bridge_retry)
+        {
+            const auto generation = ++bridge_reconnect_generation;
+            qCInfo(chiakiGui) << "Veyra bridge: retrying LAN connection in 5 seconds";
+            QTimer::singleShot(5000, this, [this, generation] {
+                if(generation == bridge_reconnect_generation && !bridge_stop_requested
+                    && !session && settings->GetVeyraBridgeEnabled() && settings->GetVeyraAutoReconnect())
+                    createSession(session_info);
+            });
+        }
 #ifdef Q_OS_WINDOWS
         qCInfo(chiakiGui) << "Checking sleep state: ";
         if(windows_wake_sleep->getWakeState() == WindowsWakeState::Awake)
@@ -1255,6 +1277,8 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
 
 bool QmlBackend::closeRequested()
 {
+    bridge_stop_requested = true;
+    ++bridge_reconnect_generation;
     if (!session)
         return true;
 
@@ -1655,6 +1679,8 @@ void QmlBackend::connectToHost(int index, QString nickname)
 
 void QmlBackend::stopSession(bool sleep)
 {
+    bridge_stop_requested = true;
+    ++bridge_reconnect_generation;
     if (!session)
         return;
 
@@ -1671,6 +1697,34 @@ void QmlBackend::stopSession(bool sleep)
         session->GoToBed();
 
     session->Stop();
+}
+
+void QmlBackend::minimizeBridgeToTray()
+{
+    if(!settings->GetVeyraBridgeEnabled())
+        return;
+    if(!QSystemTrayIcon::isSystemTrayAvailable())
+    {
+        window->showMinimized();
+        return;
+    }
+    if(!bridge_tray)
+    {
+        bridge_tray = new QSystemTrayIcon(QGuiApplication::windowIcon(), this);
+        bridge_tray->setToolTip(QStringLiteral("千秋 — Veyra 手柄桥接"));
+        auto menu = new QMenu;
+        connect(bridge_tray, &QObject::destroyed, menu, &QObject::deleteLater);
+        auto restore = [this] { window->showNormal(); window->requestActivate(); bridge_tray->hide(); };
+        menu->addAction(QStringLiteral("显示千秋"), this, restore);
+        menu->addAction(QStringLiteral("停止桥接"), this, [this, restore] { stopSession(false); restore(); });
+        bridge_tray->setContextMenu(menu);
+        connect(bridge_tray, &QSystemTrayIcon::activated, this, [restore](QSystemTrayIcon::ActivationReason reason) {
+            if(reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
+                restore();
+        });
+    }
+    bridge_tray->show();
+    window->hide();
 }
 
 void QmlBackend::sessionGoHome()

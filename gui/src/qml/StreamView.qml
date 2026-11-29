@@ -11,6 +11,28 @@ import "controls" as C
 Item {
     id: view
 
+    Pane {
+        visible: Chiaki.settings.veyraBridgeEnabled
+        anchors.centerIn: parent
+        z: 100
+        ColumnLayout {
+            Label { text: "Veyra 手柄桥接模式"; font.pixelSize: 24 }
+            Label { text: Chiaki.session && Chiaki.session.connected ? "PS5 连接状态：已连接" : "PS5 连接状态：连接中或已断开" }
+            Label { text: "已识别手柄数：" + Chiaki.controllers.length }
+            Label { text: "手柄输入状态：" + (Chiaki.session ? Chiaki.session.bridgeInputStatus : "未连接") }
+            Button { text: "PS 键"; enabled: !!Chiaki.session; onClicked: Chiaki.sessionGoHome() }
+            Label { text: "后台运行已启用；音视频由 Veyra 和采集卡提供。" }
+            CheckBox {
+                text: "自动重连（局域网）"
+                checked: Chiaki.settings.veyraAutoReconnect
+                onToggled: Chiaki.settings.veyraAutoReconnect = checked
+            }
+            Button { text: "最小化到系统托盘"; onClicked: Chiaki.minimizeBridgeToTray() }
+            Button { text: "后台运行（最小化）"; onClicked: Chiaki.window.showMinimized() }
+            Button { text: "停止桥接"; onClicked: Chiaki.stopSession(false) }
+        }
+    }
+
     readonly property var hostWindow: view.Window.window
     property bool sessionError: false
     property bool sessionLoading: true

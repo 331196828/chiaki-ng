@@ -390,6 +390,8 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 {
 	mic_buf.buf = nullptr;
 	connected = false;
+	veyra_bridge = connect_info.settings->GetVeyraBridgeEnabled();
+	veyra_controller_guid = connect_info.settings->GetVeyraControllerGuid();
 	muted = true;
 	mic_connected = false;
 	port_guessing_enabled = connect_info.port_guessing_enabled;
@@ -407,6 +409,8 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	memset(led_color, 0, sizeof(led_color));
 	packet_loss_max = connect_info.packet_loss_max;
 	ChiakiErrorCode err;
+	if(!veyra_bridge)
+	{
 #if CHIAKI_LIB_ENABLE_PI_DECODER
 	if(connect_info.decoder == Decoder::Pi)
 	{
@@ -437,6 +441,7 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 #if CHIAKI_LIB_ENABLE_PI_DECODER
 	}
 #endif
+	}
 	audio_volume = connect_info.audio_volume;
 	start_mic_unmuted = connect_info.start_mic_unmuted;
 	audio_out_device_name = connect_info.audio_out_device;
@@ -445,7 +450,7 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	chiaki_opus_decoder_init(&opus_decoder, log.GetChiakiLog());
 	chiaki_opus_encoder_init(&opus_encoder, log.GetChiakiLog());
 #if CHIAKI_GUI_ENABLE_SPEEX
-	speech_processing_enabled = connect_info.speech_processing_enabled;
+	speech_processing_enabled = !veyra_bridge && connect_info.speech_processing_enabled;
 	if(speech_processing_enabled)
 	{
 		echo_state = speex_echo_state_init(MICROPHONE_SAMPLES, MICROPHONE_SAMPLES * 10);
@@ -560,12 +565,13 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	chiaki_opus_decoder_set_cb(&opus_decoder, AudioSettingsCb, AudioFrameCb, this);
 	ChiakiAudioSink audio_sink;
 	chiaki_opus_decoder_get_sink(&opus_decoder, &audio_sink);
-	chiaki_session_set_audio_sink(&session, &audio_sink);
+	if(!veyra_bridge)
+		chiaki_session_set_audio_sink(&session, &audio_sink);
 	ChiakiAudioHeader audio_header;
 	chiaki_audio_header_set(&audio_header, 2, 16, MICROPHONE_SAMPLES * 100, MICROPHONE_SAMPLES);
 	chiaki_opus_encoder_header(&audio_header, &opus_encoder, &session);
 
-	if (connect_info.enable_dualsense)
+	if (!veyra_bridge && connect_info.enable_dualsense)
 	{
 		ChiakiAudioSink haptics_sink;
 		haptics_sink.user = this;
@@ -584,7 +590,8 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	else
 	{
 #endif
-		chiaki_session_set_video_sample_cb(&session, chiaki_ffmpeg_decoder_video_sample_cb, ffmpeg_decoder);
+		if(ffmpeg_decoder)
+			chiaki_session_set_video_sample_cb(&session, chiaki_ffmpeg_decoder_video_sample_cb, ffmpeg_decoder);
 #if CHIAKI_LIB_ENABLE_PI_DECODER
 	}
 #endif
@@ -1169,6 +1176,8 @@ void StreamSession::UpdateGamepads()
 		{
 			CHIAKI_LOGI(log.GetChiakiLog(), "Controller %d disconnected", controller->GetDeviceID());
 			controllers.remove(controller_id);
+			if(veyra_bridge && veyra_controller_id == controller_id)
+				veyra_controller_id = -1;
 			if (controller->IsDualSense() || controller->IsDualSenseEdge())
 			{
 				DisconnectHaptics();
@@ -1326,6 +1335,40 @@ void StreamSession::SendFeedbackState()
 {
 	ChiakiControllerState state;
 	chiaki_controller_state_set_idle(&state);
+	if(veyra_bridge)
+	{
+		// Pin one SDL instance for the session. Never merge other pads or keyboard input.
+		if(veyra_controller_id < 0)
+		{
+			for(auto controller : controllers)
+			{
+				if(!controller->IsConnected() || (!veyra_controller_guid.isEmpty()
+					&& controller->GetGUIDString() != veyra_controller_guid))
+					continue;
+				if(veyra_controller_id < 0 || controller->GetDeviceID() < veyra_controller_id)
+					veyra_controller_id = controller->GetDeviceID();
+			}
+			if(veyra_controller_id >= 0)
+			{
+				veyra_controller_guid = controllers.value(veyra_controller_id)->GetGUIDString();
+				CHIAKI_LOGI(GetChiakiLog(), "Veyra bridge selected controller %d", veyra_controller_id);
+			}
+		}
+		auto controller = controllers.value(veyra_controller_id);
+		if(controller && controller->IsConnected())
+			state = controller->GetState();
+		const QString status = controller && controller->IsConnected()
+			? controller->GetName() + QStringLiteral(" · 按键 0x") + QString::number(state.buttons, 16)
+			: QStringLiteral("所选手柄未连接，已释放输入");
+		if(status != bridge_input_status)
+		{
+			bridge_input_status = status;
+			emit BridgeInputStatusChanged();
+		}
+		// With no selected device, send idle immediately (including on removal).
+		chiaki_session_set_controller_state(&session, &state);
+		return;
+	}
 
 #if CHIAKI_GUI_ENABLE_SETSU
 	// setsu is the one that potentially has gyro/accel/orient so copy that directly first

@@ -8,6 +8,51 @@ import org.streetpea.chiaking
 Pane {
     padding: 0
     id: consolePane
+    Dialog {
+        id: bridgeDialog
+        title: "Veyra 手柄桥接模式"
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 32, 540)
+        modal: true
+        standardButtons: Dialog.Close
+        onOpened: bridgeDevice.currentIndex = bridgeDevice.indexOfValue(Chiaki.settings.veyraControllerGuid)
+        ColumnLayout {
+            anchors.fill: parent
+            Switch {
+                text: "Veyra 手柄桥接模式（实验）"
+                checked: Chiaki.settings.veyraBridgeEnabled
+                onToggled: Chiaki.settings.veyraBridgeEnabled = checked
+                ToolTip.visible: hovered
+                ToolTip.text: "连接前启用：后台接收所选手柄，并丢弃远程音视频。功能仍待实机验证。"
+            }
+
+            ComboBox {
+                id: bridgeDevice
+                visible: Chiaki.settings.veyraBridgeEnabled
+                Layout.fillWidth: true
+                model: Chiaki.controllers
+                textRole: "name"
+                valueRole: "guid"
+                displayText: currentIndex >= 0 ? currentText : "手柄设备选择"
+                onActivated: Chiaki.settings.veyraControllerGuid = currentValue
+                Component.onCompleted: currentIndex = indexOfValue(Chiaki.settings.veyraControllerGuid)
+            }
+            Button {
+                visible: Chiaki.settings.veyraBridgeEnabled
+                text: "开始桥接"
+                enabled: !!hostsView.currentItem && !Chiaki.session
+                onClicked: hostsView.currentItem.connectToHost()
+            }
+            Button {
+                visible: Chiaki.settings.veyraBridgeEnabled
+                text: "停止桥接 / 取消重连"
+                onClicked: Chiaki.stopSession(false)
+            }
+
+
+        }
+    }
+
     StackView.onActivated: {
         forceActiveFocus(Qt.TabFocusReason);
         if(!Chiaki.autoConnect && !root.initialAsk && !Chiaki.window.directStream)
@@ -97,13 +142,7 @@ Pane {
 
             Item { Layout.fillWidth: true }
 
-            Switch {
-                text: "Veyra 手柄桥接模式（实验）"
-                checked: Chiaki.settings.veyraBridgeEnabled
-                onToggled: Chiaki.settings.veyraBridgeEnabled = checked
-                ToolTip.visible: hovered
-                ToolTip.text: "连接前启用：后台接收手柄，并丢弃远程音视频。自动重连及设备选择尚未实现。"
-            }
+            Button { text: "Veyra 桥接"; onClicked: bridgeDialog.open() }
 
             Button {
                 Layout.fillHeight: true

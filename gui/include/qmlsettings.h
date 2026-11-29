@@ -5,6 +5,8 @@
 class QmlSettings : public QObject
 {
     Q_OBJECT
+    Q_PROPERTY(bool veyraAutoReconnect READ veyraAutoReconnect WRITE setVeyraAutoReconnect NOTIFY veyraAutoReconnectChanged)
+    Q_PROPERTY(QString veyraControllerGuid READ veyraControllerGuid WRITE setVeyraControllerGuid NOTIFY veyraControllerGuidChanged)
     Q_PROPERTY(bool veyraBridgeEnabled READ veyraBridgeEnabled WRITE setVeyraBridgeEnabled NOTIFY veyraBridgeEnabledChanged)
     Q_PROPERTY(bool remotePlayAsk READ remotePlayAsk WRITE setRemotePlayAsk NOTIFY remotePlayAskChanged)
     Q_PROPERTY(bool addSteamShortcutAsk READ addSteamShortcutAsk WRITE setAddSteamShortcutAsk NOTIFY addSteamShortcutAskChanged)
@@ -164,6 +166,17 @@ class QmlSettings : public QObject
     Q_PROPERTY(float placeboToneMappingContrastSmoothness READ placeboToneMappingContrastSmoothness WRITE setPlaceboToneMappingContrastSmoothness NOTIFY placeboToneMappingContrastSmoothnessChanged)
 
 public:
+    bool veyraAutoReconnect() const { return settings->GetVeyraAutoReconnect(); }
+    void setVeyraAutoReconnect(bool enabled) {
+        settings->SetVeyraAutoReconnect(enabled);
+        emit veyraAutoReconnectChanged();
+    }
+    QString veyraControllerGuid() const { return settings->GetVeyraControllerGuid(); }
+    void setVeyraControllerGuid(const QString &guid) {
+        if (guid == veyraControllerGuid()) return;
+        settings->SetVeyraControllerGuid(guid);
+        emit veyraControllerGuidChanged();
+    }
     bool veyraBridgeEnabled() const { return settings->GetVeyraBridgeEnabled(); }
     void setVeyraBridgeEnabled(bool enabled) {
         if (enabled == veyraBridgeEnabled()) return;
@@ -620,6 +633,8 @@ public:
     Q_INVOKABLE QString stringForStreamMenuShortcut() const;
 
 signals:
+    void veyraAutoReconnectChanged();
+    void veyraControllerGuidChanged();
     void veyraBridgeEnabledChanged();
     void resolutionLocalPS4Changed();
     void resolutionRemotePS4Changed();

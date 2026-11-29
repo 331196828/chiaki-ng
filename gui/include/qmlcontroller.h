@@ -7,6 +7,8 @@ class QTimer;
 class QmlController : public QObject
 {
     Q_OBJECT
+    Q_PROPERTY(QString name READ name CONSTANT)
+    Q_PROPERTY(QString guid READ GetGUID CONSTANT)
     Q_PROPERTY(bool dualSense READ isDualSense CONSTANT)
     Q_PROPERTY(bool handheld READ isHandheld CONSTANT)
     Q_PROPERTY(bool steamVirtual READ isSteamVirtual CONSTANT)
@@ -14,6 +16,7 @@ class QmlController : public QObject
     Q_PROPERTY(bool playStation READ isPS CONSTANT)
 
 public:
+    QString name() const { return controller->GetName(); }
     QmlController(Controller *controller, uint32_t shortcut, QObject *target, QObject *parent = nullptr);
     ~QmlController();
 

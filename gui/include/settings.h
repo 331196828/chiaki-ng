@@ -239,6 +239,10 @@ class Settings : public QObject
 		QMap<QString, QString> GetPlaceboValues();
 
 		bool GetVeyraBridgeEnabled() const { return settings.value("settings/veyra_bridge_enabled", false).toBool(); }
+		bool GetVeyraAutoReconnect() const { return settings.value("settings/veyra_auto_reconnect", true).toBool(); }
+		void SetVeyraAutoReconnect(bool enabled) { settings.setValue("settings/veyra_auto_reconnect", enabled); }
+		QString GetVeyraControllerGuid() const { return settings.value("settings/veyra_controller_guid").toString(); }
+		void SetVeyraControllerGuid(const QString &guid) { settings.setValue("settings/veyra_controller_guid", guid); }
 		void SetVeyraBridgeEnabled(bool enabled) { settings.setValue("settings/veyra_bridge_enabled", enabled); }
 		ChiakiDisableAudioVideo GetAudioVideoDisabled() const       { return static_cast<ChiakiDisableAudioVideo>(settings.value("settings/audio_video_disabled", 0).toInt()); }
 		void SetAudioVideoDisabled(ChiakiDisableAudioVideo disabled) { settings.setValue("settings/audio_video_disabled", disabled); }

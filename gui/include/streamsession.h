@@ -152,6 +152,7 @@ class StreamSession : public QObject
 	friend class StreamSessionPrivate;
 
 	Q_OBJECT
+	Q_PROPERTY(QString bridgeInputStatus READ GetBridgeInputStatus NOTIFY BridgeInputStatusChanged)
 	Q_PROPERTY(QString host READ GetHost CONSTANT)
 	Q_PROPERTY(bool connected READ GetConnected NOTIFY ConnectedChanged)
 	Q_PROPERTY(double measuredBitrate READ GetMeasuredBitrate NOTIFY MeasuredBitrateChanged)
@@ -193,6 +194,10 @@ class StreamSession : public QObject
 		uint8_t led_color[3];
 		uint8_t player_index;
 		QHash<int, Controller *> controllers;
+		bool veyra_bridge = false;
+		QString veyra_controller_guid;
+		int veyra_controller_id = -1;
+		QString bridge_input_status = QStringLiteral("等待所选手柄");
 #if CHIAKI_GUI_ENABLE_SETSU
 		Setsu *setsu;
 		QMap<QPair<QString, SetsuTrackingId>, uint8_t> setsu_ids;
@@ -336,6 +341,7 @@ class StreamSession : public QObject
 		explicit StreamSession(const StreamSessionConnectInfo &connect_info, QObject *parent = nullptr);
 		~StreamSession();
 
+		QString GetBridgeInputStatus() const { return bridge_input_status; }
 		bool IsConnected()	{ return connected; }
 		bool IsConnecting()	{ return connect_timer.isValid(); }
 
@@ -381,6 +387,7 @@ class StreamSession : public QObject
 		void BlockInput(bool block) { input_block = block ? 1 : 2; SendFeedbackState(); }
 
 	signals:
+		void BridgeInputStatusChanged();
 		void FfmpegFrameAvailable();
 		void RumbleHapticPushed(uint16_t strength);
 #if CHIAKI_GUI_ENABLE_STEAMDECK_NATIVE
