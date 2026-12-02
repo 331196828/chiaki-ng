@@ -1176,10 +1176,11 @@ void StreamSession::HandleDpadTouchEvent(ChiakiControllerState *state, bool plac
 void StreamSession::UpdateGamepads()
 {
 #if CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER
+	const auto available_controllers = ControllerManager::GetInstance()->GetAvailableControllers();
 	for(auto controller_id : controllers.keys())
 	{
 		auto controller = controllers[controller_id];
-		if(!controller->IsConnected())
+		if(!available_controllers.contains(controller_id) || !controller->IsConnected())
 		{
 			CHIAKI_LOGI(log.GetChiakiLog(), "Controller %d disconnected", controller->GetDeviceID());
 			controllers.remove(controller_id);
@@ -1198,11 +1199,11 @@ void StreamSession::UpdateGamepads()
 			{
 				haptics_handheld++;
 			}
+			controller->disconnect(this);
 			controller->Unref();
 		}
 	}
 
-	const auto available_controllers = ControllerManager::GetInstance()->GetAvailableControllers();
 	for(auto controller_id : available_controllers)
 	{
 		if(!controllers.contains(controller_id))

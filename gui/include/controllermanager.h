@@ -30,6 +30,7 @@ class ControllerManager : public QObject
 	private:
 #ifdef CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER
 		QSet<SDL_JoystickID> available_controllers;
+		QTimer controller_open_retry_timer;
 #endif
 		QMap<int, Controller *> open_controllers;
 		bool creating_controller_mapping;
@@ -40,9 +41,9 @@ class ControllerManager : public QObject
 
 		void ControllerClosed(Controller *controller);
 		void CheckMoved();
+		void UpdateAvailableControllers(bool retry_open = false);
 
 	private slots:
-		void UpdateAvailableControllers();
 		void HandleEvents();
 #ifdef CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER
 		void ControllerEvent(SDL_Event evt);

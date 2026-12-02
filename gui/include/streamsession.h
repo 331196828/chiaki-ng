@@ -343,6 +343,7 @@ class StreamSession : public QObject
 
 		QString GetBridgeInputStatus() const { return bridge_input_status; }
 		bool IsConnected()	{ return connected; }
+		bool IsVeyraBridge() const { return veyra_bridge; }
 		bool IsConnecting()	{ return connect_timer.isValid(); }
 
 		void Start();

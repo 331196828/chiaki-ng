@@ -339,8 +339,10 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
     setDiscoveryEnabled(true);
     connect(ControllerManager::GetInstance(), &ControllerManager::AvailableControllersUpdated, this, &QmlBackend::updateControllers);
     connect(settings_qml, &QmlSettings::allowJoystickBackgroundEventsChanged, this, &QmlBackend::setAllowJoystickBackgroundEvents);
+    connect(settings_qml, &QmlSettings::veyraBridgeEnabledChanged, this, &QmlBackend::setAllowJoystickBackgroundEvents);
     connect(window, &QmlMainWindow::activeChanged, this, &QmlBackend::setIsAppActive);
     connect(this, &QmlBackend::sessionChanged, this, &QmlBackend::setIsAppActive);
+    connect(this, &QmlBackend::sessionChanged, this, &QmlBackend::setAllowJoystickBackgroundEvents);
     setAllowJoystickBackgroundEvents();
     setIsAppActive();
     ControllerManager::GetInstance()->SetIsAppActive(window->isActive());
@@ -1903,7 +1905,8 @@ bool QmlBackend::sendWakeup(const QString &host, const QByteArray &regist_key, b
 
 void QmlBackend::setAllowJoystickBackgroundEvents()
 {
-    ControllerManager::GetInstance()->SetAllowJoystickBackgroundEvents(settings->GetVeyraBridgeEnabled() || settings->GetAllowJoystickBackgroundEvents());
+    const bool bridge_enabled = session ? session->IsVeyraBridge() : settings->GetVeyraBridgeEnabled();
+    ControllerManager::GetInstance()->SetAllowJoystickBackgroundEvents(bridge_enabled || settings->GetAllowJoystickBackgroundEvents());
 }
 
 void QmlBackend::setIsAppActive()

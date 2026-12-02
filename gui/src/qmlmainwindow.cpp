@@ -7703,13 +7703,15 @@ bool QmlMainWindow::nvidiaCard() const
 
 bool QmlMainWindow::event(QEvent *event)
 {
+    // Bridge sessions only forward the selected SDL controller. Keep pointer and keyboard events in QML.
+    const bool forward_to_session = session && !session->IsVeyraBridge() && !grab_input;
     switch (event->type()) {
     case QEvent::MouseMove:
     case QEvent::MouseButtonPress:
     case QEvent::MouseButtonRelease:
-        if (static_cast<QMouseEvent*>(event)->source() != Qt::MouseEventNotSynthesized)
-            return true;
-        if (session && !grab_input) {
+        if (forward_to_session) {
+            if (static_cast<QMouseEvent*>(event)->source() != Qt::MouseEventNotSynthesized)
+                return true;
             if (event->type() == QEvent::MouseMove)
                 session->HandleMouseMoveEvent(static_cast<QMouseEvent*>(event), width(), height());
             else if (event->type() == QEvent::MouseButtonPress)
@@ -7721,9 +7723,9 @@ bool QmlMainWindow::event(QEvent *event)
         QGuiApplication::sendEvent(quick_window, event);
         break;
     case QEvent::MouseButtonDblClick:
-        if(!settings->GetFullscreenDoubleClickEnabled())
-            break;
-        if (session && !grab_input) {
+        if (!forward_to_session)
+            QGuiApplication::sendEvent(quick_window, event);
+        else if (settings->GetFullscreenDoubleClickEnabled()) {
             if (windowState() != Qt::WindowFullScreen)
                 fullscreenTime();
             else
@@ -7734,7 +7736,7 @@ bool QmlMainWindow::event(QEvent *event)
         if (handleShortcut(static_cast<QKeyEvent*>(event)))
             return true;
     case QEvent::KeyRelease:
-        if (session && !grab_input) {
+        if (forward_to_session) {
             QKeyEvent *e = static_cast<QKeyEvent*>(event);
             if (!e->spontaneous()) {
                 QGuiApplication::sendEvent(quick_window, event);
@@ -7746,15 +7748,19 @@ bool QmlMainWindow::event(QEvent *event)
         }
         QGuiApplication::sendEvent(quick_window, event);
         break;
+    case QEvent::TouchCancel:
+        if (forward_to_session)
+            break;
+        [[fallthrough]];
     case QEvent::TouchBegin:
     case QEvent::TouchUpdate:
     case QEvent::TouchEnd:
-        if (session && !grab_input) {
+        if (forward_to_session) {
             session->HandleTouchEvent(static_cast<QTouchEvent*>(event), width(), height());
             return true;
         }
         QGuiApplication::sendEvent(quick_window, event);
-        break;
+        return true;
     case QEvent::Close:
         if (!backend->closeRequested()) {
             event->ignore();
