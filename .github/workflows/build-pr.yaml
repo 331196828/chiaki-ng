@@ -53,9 +53,11 @@ jobs:
             python-glad:p
             python-jinja:p
             python-pip:p
+            python-protobuf:p
             qt6-base:p
             qt6-declarative:p
             qt6-svg:p
+            qt6-tools:p
             shaderc:p
             speexdsp:p
             spirv-cross:p
@@ -63,10 +65,8 @@ jobs:
             vulkan-headers:p
             libevent:p
             
-      - name: Install python protobuf and zip
-        run: |
-          pip install protobuf
-          pacman -S git make unzip zip --noconfirm
+      - name: Install packaging tools
+        run: pacman -S --needed git make unzip zip --noconfirm
 
       - name: Build libbplacebo
         run: |
@@ -92,7 +92,8 @@ jobs:
 
       - name: Build chiaki-ng
         run: |
-          cmake --build build --config Release --clean-first --target chiaki
+          cmake --build build --config Release
+          ctest --test-dir build --output-on-failure
           
       - name: Deploy chiaki-ng
         run: |
