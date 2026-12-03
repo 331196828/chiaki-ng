@@ -9,10 +9,16 @@ Pane {
     padding: 0
     id: consolePane
 
-    // To add the wallpaper, place a clean image in gui/res, list it in
-    // resources.qrc, and set this to its qrc URL (for example,
-    // "qrc:/icons/gta6-wallpaper.jpg"). Leave empty for the fallback.
     property url wallpaperSource: ""
+
+    Component.onCompleted: {
+        const wallpapers = [
+            "qrc:/icons/gta6-wallpaper-vice-city.jpg",
+            "qrc:/icons/gta6-wallpaper-leonida-keys.jpg",
+            "qrc:/icons/gta6-wallpaper-key-art.jpg"
+        ]
+        wallpaperSource = wallpapers[Math.floor(Math.random() * wallpapers.length)]
+    }
 
     background: Item {
         clip: true

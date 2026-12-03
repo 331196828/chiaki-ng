@@ -1,5 +1,8 @@
 <RCC>
   <qresource prefix="/icons">
+    <file>gta6-wallpaper-vice-city.jpg</file>
+    <file>gta6-wallpaper-leonida-keys.jpg</file>
+    <file>gta6-wallpaper-key-art.jpg</file>
     <file>settings-20px.svg</file>
     <file>add-24px.svg</file>
     <file>discover-24px.svg</file>
