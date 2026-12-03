@@ -25,6 +25,7 @@ Item {
             border.color: "#505258"
         }
         ColumnLayout {
+            anchors.fill: parent
             spacing: 12
             Label { text: "Veyra 手柄桥接模式"; font.pixelSize: 24; font.bold: true; color: "#ffffff" }
             RowLayout {
