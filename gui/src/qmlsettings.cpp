@@ -798,6 +798,11 @@ void QmlSettings::setPsnAccountId(const QString &account_id)
     emit psnAccountIdChanged();
 }
 
+int QmlSettings::touchpadLongPressMs() const { return settings->GetTouchpadLongPressMs(); }
+void QmlSettings::setTouchpadLongPressMs(int ms) { settings->SetTouchpadLongPressMs(ms); emit touchpadLongPressMsChanged(); }
+QString QmlSettings::psButtonSource() const { return settings->GetPsButtonSource(); }
+void QmlSettings::setPsButtonSource(const QString &source) { settings->SetPsButtonSource(source); emit psButtonSourceChanged(); }
+
 bool QmlSettings::mouseTouchEnabled() const
 {
     return settings->GetMouseTouchEnabled();
@@ -1879,6 +1884,8 @@ void QmlSettings::setSettings(Settings *new_settings)
 
 void QmlSettings::refreshAllKeys()
 {
+    emit touchpadLongPressMsChanged();
+    emit psButtonSourceChanged();
     emit remotePlayAskChanged();
     emit addSteamShortcutAskChanged();
     emit hideCursorChanged();

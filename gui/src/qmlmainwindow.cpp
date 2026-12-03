@@ -7705,6 +7705,25 @@ bool QmlMainWindow::event(QEvent *event)
 {
     // Bridge sessions only forward the selected SDL controller. Keep pointer and keyboard events in QML.
     const bool forward_to_session = session && !session->IsVeyraBridge() && !grab_input;
+    // A long press on bridge controls must remain a panel interaction.
+    bool bridge_control_press = false;
+    if (session && session->IsVeyraBridge() &&
+            (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::TouchBegin)) {
+        auto *controls = quick_window->findChild<QQuickItem *>(QStringLiteral("veyraBridgeControls"));
+        QPointF pos;
+        if (event->type() == QEvent::MouseButtonPress)
+            pos = static_cast<QMouseEvent *>(event)->position();
+        else if (!static_cast<QTouchEvent *>(event)->points().isEmpty())
+            pos = static_cast<QTouchEvent *>(event)->points().first().position();
+        if (controls && controls->isVisible())
+            bridge_control_press = controls->contains(controls->mapFromScene(pos));
+    }
+    if (session && (!grab_input || event->type() == QEvent::WindowDeactivate) && !bridge_control_press && (event->type() == QEvent::MouseMove ||
+            event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonRelease ||
+            event->type() == QEvent::TouchBegin || event->type() == QEvent::TouchUpdate ||
+            event->type() == QEvent::TouchEnd || event->type() == QEvent::TouchCancel ||
+            event->type() == QEvent::WindowDeactivate))
+        session->HandleLongPressEvent(event, width(), height());
     switch (event->type()) {
     case QEvent::MouseMove:
     case QEvent::MouseButtonPress:

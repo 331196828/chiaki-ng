@@ -804,9 +804,44 @@ QString Controller::GetVIDPIDString()
 #endif
 }
 
-ChiakiControllerState Controller::GetState()
+#ifdef CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER
+static uint32_t GetMappedButton(SDL_GameControllerButton button)
 {
-	return state;
+	switch(button)
+	{
+		case SDL_CONTROLLER_BUTTON_A: return CHIAKI_CONTROLLER_BUTTON_CROSS;
+		case SDL_CONTROLLER_BUTTON_B: return CHIAKI_CONTROLLER_BUTTON_MOON;
+		case SDL_CONTROLLER_BUTTON_X: return CHIAKI_CONTROLLER_BUTTON_BOX;
+		case SDL_CONTROLLER_BUTTON_Y: return CHIAKI_CONTROLLER_BUTTON_PYRAMID;
+		case SDL_CONTROLLER_BUTTON_DPAD_LEFT: return CHIAKI_CONTROLLER_BUTTON_DPAD_LEFT;
+		case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return CHIAKI_CONTROLLER_BUTTON_DPAD_RIGHT;
+		case SDL_CONTROLLER_BUTTON_DPAD_UP: return CHIAKI_CONTROLLER_BUTTON_DPAD_UP;
+		case SDL_CONTROLLER_BUTTON_DPAD_DOWN: return CHIAKI_CONTROLLER_BUTTON_DPAD_DOWN;
+		case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: return CHIAKI_CONTROLLER_BUTTON_L1;
+		case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return CHIAKI_CONTROLLER_BUTTON_R1;
+		case SDL_CONTROLLER_BUTTON_LEFTSTICK: return CHIAKI_CONTROLLER_BUTTON_L3;
+		case SDL_CONTROLLER_BUTTON_RIGHTSTICK: return CHIAKI_CONTROLLER_BUTTON_R3;
+		case SDL_CONTROLLER_BUTTON_START: return CHIAKI_CONTROLLER_BUTTON_OPTIONS;
+		case SDL_CONTROLLER_BUTTON_BACK: return CHIAKI_CONTROLLER_BUTTON_SHARE;
+		case SDL_CONTROLLER_BUTTON_GUIDE: return CHIAKI_CONTROLLER_BUTTON_PS;
+		default: return 0;
+	}
+}
+#endif
+
+ChiakiControllerState Controller::GetState(const QString &ps_button_source)
+{
+	ChiakiControllerState result = state;
+#ifdef CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER
+	// Send only PS for the selected button while it is pressed.
+	const auto button = SDL_GameControllerGetButtonFromString(ps_button_source.toUtf8().constData());
+	if(controller && button != SDL_CONTROLLER_BUTTON_INVALID && SDL_GameControllerGetButton(controller, button))
+	{
+		result.buttons &= ~GetMappedButton(button);
+		result.buttons |= CHIAKI_CONTROLLER_BUTTON_PS;
+	}
+#endif
+	return result;
 }
 
 bool Controller::IsWireless()

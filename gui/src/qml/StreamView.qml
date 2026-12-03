@@ -13,6 +13,7 @@ Item {
     readonly property int effectiveAudioVideoDisabled: Chiaki.settings.veyraBridgeEnabled ? 3 : Chiaki.settings.audioVideoDisabled
 
     Pane {
+        objectName: "veyraBridgeControls"
         visible: Chiaki.settings.veyraBridgeEnabled
         anchors.centerIn: parent
         z: 100
@@ -32,6 +33,14 @@ Item {
             Button { text: "后台运行（最小化）"; onClicked: Chiaki.window.showMinimized() }
             Button { text: "停止桥接"; onClicked: Chiaki.stopSession(false) }
         }
+    }
+
+    Label {
+        visible: Chiaki.settings.veyraBridgeEnabled
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 12
+        text: "长按面板外的空白区域可按下 PS 触控板"
     }
 
     readonly property var hostWindow: view.Window.window
