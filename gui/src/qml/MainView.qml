@@ -127,13 +127,14 @@ Pane {
         RowLayout {
             anchors {
                 fill: parent
-                leftMargin: 10
-                rightMargin: 10
+                leftMargin: 16
+                rightMargin: 16
             }
+            spacing: 8
 
             Button {
                 Layout.fillHeight: true
-                Layout.preferredWidth: 100
+                Layout.preferredWidth: 64
                 flat: true
                 text: "×"
                 font.pixelSize: 60
@@ -144,11 +145,11 @@ Pane {
 
             Item { Layout.fillWidth: true }
 
-            Button { text: "Veyra 桥接"; onClicked: bridgeDialog.open() }
+            Button { text: "Veyra 桥接"; Layout.preferredWidth: 200; Layout.minimumHeight: 44; onClicked: bridgeDialog.open() }
 
             Button {
                 Layout.fillHeight: true
-                Layout.preferredWidth: 220
+                Layout.preferredWidth: 200
                 flat: true
                 text: qsTr("Create Steam Shortcut")
                 focusPolicy: Qt.NoFocus
@@ -184,15 +185,6 @@ Pane {
                 Layout.fillHeight: true
                 Layout.preferredWidth: 200
                 flat: true
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: Material.SmallScale
-                visible: false
-            }
-
-            Button {
-                Layout.fillHeight: true
-                Layout.preferredWidth: 200
-                flat: true
                 text: qsTr("Add Manual Host")
                 focusPolicy: Qt.NoFocus
                 onClicked: root.showManualHostDialog()
@@ -213,7 +205,7 @@ Pane {
             Button {
                 id: settingsButton
                 Layout.fillHeight: true
-                Layout.preferredWidth: 100
+                Layout.preferredWidth: 64
                 flat: true
                 icon.source: "qrc:/icons/settings-20px.svg";
                 icon.width: 50
@@ -290,10 +282,10 @@ Pane {
             RowLayout {
                 anchors {
                     fill: parent
-                    leftMargin: 30
-                    rightMargin: 10
-                    topMargin: 10
-                    bottomMargin: 10
+                    leftMargin: 24
+                    rightMargin: 16
+                    topMargin: 12
+                    bottomMargin: 12
                 }
                 spacing: 20
 
@@ -305,13 +297,15 @@ Pane {
                     sourceSize: Qt.size(width, height)
                 }
 
-                Label {
+                ColumnLayout {
                     Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
-                    font.pixelSize: 16
+                    spacing: 8
+                    Label { text: modelData.name; font.pixelSize: 24; font.bold: true }
+                    Label {
+                    font.pixelSize: 14
+                    color: "#b8bcc2"
                     text: {
                         let t = "";
-                        if (modelData.name)
-                            t += modelData.name + "\n";
                         if (modelData.address)
                             t += qsTr("Address: %1").arg(Chiaki.settings.streamerMode ? "hidden" : modelData.address);
                         if (modelData.mac)
@@ -338,12 +332,13 @@ Pane {
                         }
                         return t;
                     }
+                    }
                 }
 
                 Label {
                     Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
-                    font.pixelSize: 18
-                    font.bold: true
+                    font.pixelSize: 14
+                    color: "#b8bcc2"
                     text: {
                         let t = "";
                         if(modelData.duid)
@@ -476,14 +471,6 @@ Pane {
         source: "qrc:/icons/chiaking-logo-white.svg"
         sourceSize: Qt.size(Math.min(parent.width, parent.height) / 2, Math.min(parent.width, parent.height) / 2)
 
-        PropertyAnimation {
-            target: logoImage
-            property: "opacity"
-            from: 0.05
-            to: 0.20
-            duration: 1000
-            easing.type: Easing.OutCubic
-            running: true
-        }
+        opacity: 0.05
     }
 }

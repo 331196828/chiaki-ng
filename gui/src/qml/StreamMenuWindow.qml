@@ -81,7 +81,7 @@ Window {
 
         Rectangle {
             anchors.fill: parent
-            color: "#2b2b2b"
+            color: "#e8202124"
         }
 
         Button {
@@ -237,6 +237,9 @@ Window {
 
             ToolButton {
                 id: defaultButton
+                Layout.minimumHeight: 44
+                font.pixelSize: 14
+                background: Rectangle { radius: 4; color: defaultButton.checked ? Material.accent : "transparent" }
                 text: qsTr("Default")
                 padding: 10
                 checkable: true
@@ -258,6 +261,9 @@ Window {
 
             ToolButton {
                 id: highQualityButton
+                Layout.minimumHeight: 44
+                font.pixelSize: 14
+                background: Rectangle { radius: 4; color: highQualityButton.checked ? Material.accent : "transparent" }
                 text: qsTr("High Quality")
                 padding: 10
                 checkable: true
@@ -274,6 +280,9 @@ Window {
 
             ToolButton {
                 id: highQualitySpatialButton
+                Layout.minimumHeight: 44
+                font.pixelSize: 14
+                background: Rectangle { radius: 4; color: highQualitySpatialButton.checked ? Material.accent : "transparent" }
                 text: qsTr("HQ + Spatial")
                 padding: 10
                 checkable: true
@@ -290,6 +299,9 @@ Window {
 
             ToolButton {
                 id: highQualityAdvancedSpatialButton
+                Layout.minimumHeight: 44
+                font.pixelSize: 14
+                background: Rectangle { radius: 4; color: highQualityAdvancedSpatialButton.checked ? Material.accent : "transparent" }
                 text: qsTr("HQ + Adv Spatial")
                 padding: 10
                 checkable: true
@@ -311,6 +323,9 @@ Window {
 
             ToolButton {
                 id: customButton
+                Layout.minimumHeight: 44
+                font.pixelSize: 14
+                background: Rectangle { radius: 4; color: customButton.checked ? Material.accent : "transparent" }
                 text: qsTr("Custom")
                 Layout.rightMargin: 40
                 padding: 10
@@ -415,6 +430,7 @@ Window {
                         text: visible ? "%1<font size=\"1\">%</font>".arg((((Chiaki.session && isFinite(Chiaki.session.averagePacketLoss)) ? Chiaki.session.averagePacketLoss : 0) * 100).toFixed(1)) : ""
                         color: "#ef9a9a"
                         font.bold: true
+                        font.family: "monospace"
                         font.pixelSize: 18
                     }
                 }
@@ -438,6 +454,7 @@ Window {
                         text: visible ? Chiaki.window.droppedFrames : ""
                         color: "#ef9a9a"
                         font.bold: true
+                        font.family: "monospace"
                         font.pixelSize: 18
                     }
                 }

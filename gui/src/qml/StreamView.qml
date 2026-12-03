@@ -17,21 +17,53 @@ Item {
         visible: Chiaki.settings.veyraBridgeEnabled
         anchors.centerIn: parent
         z: 100
+        padding: 24
+        width: Math.min(parent.width - 48, 560)
+        background: Rectangle {
+            color: "#ee202124"
+            radius: 12
+            border.color: "#505258"
+        }
         ColumnLayout {
-            Label { text: "Veyra 手柄桥接模式"; font.pixelSize: 24 }
-            Label { text: Chiaki.session && Chiaki.session.connected ? "PS5 连接状态：已连接" : "PS5 连接状态：连接中或已断开" }
-            Label { text: "已识别手柄数：" + Chiaki.controllers.length }
-            Label { text: "手柄输入状态：" + (Chiaki.session ? Chiaki.session.bridgeInputStatus : "未连接") }
-            Button { text: "PS 键"; enabled: !!Chiaki.session; onClicked: Chiaki.sessionGoHome() }
-            Label { text: "后台运行已启用；音视频由 Veyra 和采集卡提供。" }
+            spacing: 12
+            Label { text: "Veyra 手柄桥接模式"; font.pixelSize: 24; font.bold: true; color: "#ffffff" }
+            RowLayout {
+                spacing: 8
+                Rectangle {
+                    width: 12; height: 12; radius: 6
+                    color: Chiaki.session && Chiaki.session.connected ? "#81c995" : (Chiaki.session && !view.sessionError ? "#e6c76a" : "#92969d")
+                }
+                Label {
+                    text: Chiaki.session && Chiaki.session.connected ? "PS5 已连接" : (Chiaki.session && !view.sessionError ? "PS5 连接中" : "PS5 已断开")
+                    font.pixelSize: 16
+                    color: "#d2d5da"
+                }
+            }
+            GridLayout {
+                columns: 2
+                columnSpacing: 24
+                rowSpacing: 8
+                Layout.fillWidth: true
+                Label { text: "已识别手柄数"; color: "#b8bcc2"; font.pixelSize: 16 }
+                Label { text: Chiaki.controllers.length; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; font.bold: true; font.pixelSize: 16 }
+                Label { text: "手柄输入状态"; color: "#b8bcc2"; font.pixelSize: 16 }
+                Label { text: Chiaki.session ? Chiaki.session.bridgeInputStatus : "未连接"; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; font.bold: true; font.pixelSize: 16 }
+            }
+            Button { text: "PS 键"; Layout.fillWidth: true; Layout.preferredHeight: 48; Material.background: Material.accent; enabled: !!Chiaki.session; onClicked: Chiaki.sessionGoHome() }
+            Label { text: "后台运行已启用；音视频由 Veyra 和采集卡提供。"; color: "#b8bcc2"; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
             CheckBox {
                 text: "自动重连（局域网）"
+                Layout.minimumHeight: 44
                 checked: Chiaki.settings.veyraAutoReconnect
                 onToggled: Chiaki.settings.veyraAutoReconnect = checked
             }
-            Button { text: "最小化到系统托盘"; onClicked: Chiaki.minimizeBridgeToTray() }
-            Button { text: "后台运行（最小化）"; onClicked: Chiaki.window.showMinimized() }
-            Button { text: "停止桥接"; onClicked: Chiaki.stopSession(false) }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Button { text: "最小化到系统托盘"; Layout.fillWidth: true; Layout.preferredHeight: 44; flat: true; onClicked: Chiaki.minimizeBridgeToTray() }
+                Button { text: "后台运行（最小化）"; Layout.fillWidth: true; Layout.preferredHeight: 44; flat: true; onClicked: Chiaki.window.showMinimized() }
+                Button { text: "停止桥接"; Layout.fillWidth: true; Layout.preferredHeight: 44; flat: true; onClicked: Chiaki.stopSession(false) }
+            }
         }
     }
 
@@ -40,6 +72,8 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 12
+        font.pixelSize: 16
+        color: "#d2d5da"
         text: "长按面板外的空白区域可按下 PS 触控板"
     }
 
@@ -376,6 +410,7 @@ Item {
                         text: parent.visible ? Chiaki.session.measuredBitrate.toFixed(1) : ""
                         color: Material.accent
                         font.bold: true
+                        font.family: "monospace"
                         font.pixelSize: 28
                     }
                 }
@@ -397,7 +432,7 @@ Item {
                         }
                         text: parent.visible ? Chiaki.window.queueDepthAverage.toFixed(1) : ""
                         font.bold: true
-                        color: "#90caf9"
+                        color: Material.accent
                         font.pixelSize: 18
                     }
                 }
@@ -419,7 +454,7 @@ Item {
                         }
                         text: parent.visible ? qsTr("%1 ms").arg((Chiaki.window.pendingFrameAge * 1000.0).toFixed(0)) : ""
                         font.bold: true
-                        color: "#90caf9"
+                        color: Material.accent
                         font.pixelSize: 18
                     }
                 }
@@ -466,6 +501,7 @@ Item {
                         text: parent.visible ? Chiaki.window.droppedFrames : ""
                         color: "#ef9a9a"
                         font.bold: true
+                        font.family: "monospace"
                         font.pixelSize: 18
                     }
                 }
@@ -488,6 +524,7 @@ Item {
                         text: parent.visible ? ((Chiaki.session && isFinite(Chiaki.session.framesLost)) ? Chiaki.session.framesLost : 0) : ""
                         color: "#ef9a9a"
                         font.bold: true
+                        font.family: "monospace"
                         font.pixelSize: 18
                     }
                 }
@@ -502,19 +539,9 @@ Item {
             property Item initialFocusItem: closeButton
             anchors.fill: parent
 
-            Canvas {
+            Rectangle {
                 anchors.fill: parent
-                onWidthChanged: requestPaint()
-                onHeightChanged: requestPaint()
-                onPaint: {
-                    let ctx = getContext("2d");
-                    let gradient = ctx.createLinearGradient(0, 0, 0, height);
-                    gradient.addColorStop(0.0, Qt.rgba(0.0, 0.0, 0.0, 0.0));
-                    gradient.addColorStop(0.7, Qt.rgba(0.5, 0.5, 0.5, 0.7));
-                    gradient.addColorStop(1.0, Qt.rgba(0.5, 0.5, 0.5, 0.9));
-                    ctx.fillStyle = gradient;
-                    ctx.fillRect(0, 0, width, height);
-                }
+                color: "#e8202124"
             }
 
             Button {
@@ -681,6 +708,9 @@ Item {
 
             ToolButton {
                 id: defaultButton
+                Layout.minimumHeight: 44
+                font.pixelSize: 14
+                background: Rectangle { radius: 4; color: defaultButton.checked ? Material.accent : "transparent" }
                 text: qsTr("Default")
                 padding: 10
                 checkable: true
@@ -702,6 +732,9 @@ Item {
 
             ToolButton {
                 id: highQualityButton
+                Layout.minimumHeight: 44
+                font.pixelSize: 14
+                background: Rectangle { radius: 4; color: highQualityButton.checked ? Material.accent : "transparent" }
                 text: qsTr("High Quality")
                 padding: 10
                 checkable: true
@@ -718,6 +751,9 @@ Item {
 
             ToolButton {
                 id: highQualitySpatialButton
+                Layout.minimumHeight: 44
+                font.pixelSize: 14
+                background: Rectangle { radius: 4; color: highQualitySpatialButton.checked ? Material.accent : "transparent" }
                 text: qsTr("HQ + Spatial")
                 padding: 10
                 checkable: true
@@ -734,6 +770,9 @@ Item {
 
             ToolButton {
                 id: highQualityAdvancedSpatialButton
+                Layout.minimumHeight: 44
+                font.pixelSize: 14
+                background: Rectangle { radius: 4; color: highQualityAdvancedSpatialButton.checked ? Material.accent : "transparent" }
                 text: qsTr("HQ + Adv Spatial")
                 padding: 10
                 checkable: true
@@ -755,6 +794,9 @@ Item {
 
             ToolButton {
                 id: customButton
+                Layout.minimumHeight: 44
+                font.pixelSize: 14
+                background: Rectangle { radius: 4; color: customButton.checked ? Material.accent : "transparent" }
                 text: qsTr("Custom")
                 Layout.rightMargin: 40
                 padding: 10
@@ -828,6 +870,7 @@ Item {
                         text: visible && Chiaki.session ? Chiaki.session.measuredBitrate.toFixed(1) : ""
                     color: Material.accent
                     font.bold: true
+                    font.family: "monospace"
                     font.pixelSize: 28
                 }
             }
