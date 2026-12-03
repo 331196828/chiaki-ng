@@ -8,6 +8,37 @@ import org.streetpea.chiaking
 Pane {
     padding: 0
     id: consolePane
+
+    // To add the wallpaper, place a clean image in gui/res, list it in
+    // resources.qrc, and set this to its qrc URL (for example,
+    // "qrc:/icons/gta6-wallpaper.jpg"). Leave empty for the fallback.
+    property url wallpaperSource: ""
+
+    background: Item {
+        clip: true
+
+        Rectangle {
+            anchors.fill: parent
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: "#252b33" }
+                GradientStop { position: 1.0; color: "#15191e" }
+            }
+        }
+
+        Image {
+            anchors.fill: parent
+            source: consolePane.wallpaperSource
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            color: "#990b1016"
+            visible: consolePane.wallpaperSource.toString() !== ""
+        }
+    }
+
     Dialog {
         id: bridgeDialog
         title: "Veyra 手柄桥接模式"

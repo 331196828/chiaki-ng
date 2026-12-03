@@ -944,7 +944,6 @@ void StreamSession::HandleLongPressEvent(QEvent *event, qreal width, qreal heigh
 		}
 		else if(long_press_id >= 0)
 		{
-			if(touch->points().size() > 1) end = true;
 			for(const auto &point : touch->points())
 				if(point.id() == long_press_id)
 				{
