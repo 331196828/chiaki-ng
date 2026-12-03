@@ -148,7 +148,7 @@ Pane {
 
             Button {
                 Layout.fillHeight: true
-                Layout.preferredWidth: 350
+                Layout.preferredWidth: 220
                 flat: true
                 text: qsTr("Create Steam Shortcut")
                 focusPolicy: Qt.NoFocus
@@ -170,7 +170,7 @@ Pane {
 
             Button {
                 Layout.fillHeight: true
-                Layout.preferredWidth: 400
+                Layout.preferredWidth: 200
                 flat: true
                 text: qsTr("Refresh PSN Hosts")
                 icon.source: "qrc:/icons/r1.svg"
@@ -182,16 +182,16 @@ Pane {
 
             Button {
                 Layout.fillHeight: true
-                Layout.preferredWidth: 400
+                Layout.preferredWidth: 200
                 flat: true
                 focusPolicy: Qt.NoFocus
                 Material.roundedScale: Material.SmallScale
-                visible: !Chiaki.settings.psnAuthToken
+                visible: false
             }
 
             Button {
                 Layout.fillHeight: true
-                Layout.preferredWidth: 300
+                Layout.preferredWidth: 200
                 flat: true
                 text: qsTr("Add Manual Host")
                 focusPolicy: Qt.NoFocus
@@ -295,11 +295,11 @@ Pane {
                     topMargin: 10
                     bottomMargin: 10
                 }
-                spacing: 50
+                spacing: 20
 
                 Image {
                     Layout.fillHeight: true
-                    Layout.preferredWidth: 150
+                    Layout.preferredWidth: 100
                     fillMode: Image.PreserveAspectFit
                     source: "image://svg/console-ps" + (modelData.ps5 ? "5" : "4") + (modelData.state == "standby" ? "#light_standby" : "#light_on")
                     sourceSize: Qt.size(width, height)
@@ -307,6 +307,7 @@ Pane {
 
                 Label {
                     Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
+                    font.pixelSize: 16
                     text: {
                         let t = "";
                         if (modelData.name)
@@ -341,6 +342,8 @@ Pane {
 
                 Label {
                     Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
+                    font.pixelSize: 18
+                    font.bold: true
                     text: {
                         let t = "";
                         if(modelData.duid)

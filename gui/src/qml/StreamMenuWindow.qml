@@ -16,6 +16,7 @@ Window {
     signal displaySettingsRequested()
     signal placeboSettingsRequested()
     signal mainViewRequested()
+    signal standbyRequested()
     signal closeAnimationFinished()
 
     visible: open || closing
@@ -81,6 +82,17 @@ Window {
         Rectangle {
             anchors.fill: parent
             color: "#2b2b2b"
+        }
+
+        Button {
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.margins: 12
+            height: 48
+            text: qsTr("Rest Mode…")
+            font.pixelSize: 16
+            enabled: Chiaki.session && Chiaki.session.connected
+            onClicked: streamMenuWindow.standbyRequested()
         }
 
         RowLayout {

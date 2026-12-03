@@ -62,6 +62,20 @@ Item {
     property bool sessionStopDialogActive: false
     property bool sessionPinDialogActive: false
 
+    function requestStandby() {
+        if (!Chiaki.session || !Chiaki.session.connected)
+            return;
+        menuController.close();
+        if (useSeparateMenuWindow) {
+            separateSessionStopWindow.standbyOnly = true;
+            separateSessionStopWindow.visible = true;
+        } else {
+            sessionStopDialog.standbyOnly = true;
+            sessionStopDialog.open();
+        }
+        Chiaki.window.requestOverlayUpdate();
+    }
+
     function grabInput(item) {
         Chiaki.window.grabInput();
         restoreFocusItems.push(hostWindow ? hostWindow.activeFocusItem : null);
@@ -503,6 +517,17 @@ Item {
                 }
             }
 
+            Button {
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.margins: 12
+                height: 48
+                text: qsTr("Rest Mode…")
+                font.pixelSize: 16
+                enabled: Chiaki.session && Chiaki.session.connected
+                onClicked: view.requestStandby()
+            }
+
             RowLayout {
                 anchors {
                     left: parent.left
@@ -933,6 +958,7 @@ Item {
             root.openPlaceboSettings();
         }
         onMainViewRequested: root.showMainView()
+        onStandbyRequested: view.requestStandby()
         onCloseAnimationFinished: {
             if (view.hostWindow)
                 view.hostWindow.requestActivate();
@@ -944,6 +970,7 @@ Item {
     Popup {
         id: sessionStopDialog
         property int closeAction: 0
+        property bool standbyOnly: false
         parent: Overlay.overlay
         x: Math.round((root.width - width) / 2)
         y: Math.round((root.height - height) / 2)
@@ -965,7 +992,7 @@ Item {
         ColumnLayout {
             Label {
                 Layout.alignment: Qt.AlignCenter
-                text: qsTr("Disconnect Session")
+                text: sessionStopDialog.standbyOnly ? qsTr("Enter Rest Mode?") : qsTr("Disconnect Session")
                 font.bold: true
                 font.pixelSize: 24
             }
@@ -973,7 +1000,7 @@ Item {
             Label {
                 Layout.topMargin: 10
                 Layout.alignment: Qt.AlignCenter
-                text: qsTr("Do you want the Console to go into sleep mode?")
+                text: sessionStopDialog.standbyOnly ? qsTr("Send a rest mode request and disconnect?") : qsTr("Do you want the Console to go into sleep mode?")
                 font.pixelSize: 20
             }
 
@@ -987,14 +1014,14 @@ Item {
                     Layout.preferredWidth: 200
                     Layout.minimumHeight: 80
                     Layout.maximumHeight: 80
-                    text: qsTr("Sleep")
+                    text: sessionStopDialog.standbyOnly ? qsTr("Enter Rest Mode") : qsTr("Sleep")
                     font.pixelSize: 24
                     Material.roundedScale: Material.SmallScale
                     Material.background: activeFocus ? parent.Material.accent : undefined
                     KeyNavigation.right: noButton
                     Keys.onReturnPressed: clicked()
                     Keys.onEscapePressed: sessionStopDialog.close()
-                    onVisibleChanged: if (visible) view.grabInput(sleepButton)
+                    onVisibleChanged: if (visible) view.grabInput(sessionStopDialog.standbyOnly ? noButton : sleepButton)
                     onClicked: {
                         sessionStopDialog.closeAction = 1;
                         sessionStopDialog.close();
@@ -1006,7 +1033,7 @@ Item {
                     Layout.preferredWidth: 200
                     Layout.minimumHeight: 80
                     Layout.maximumHeight: 80
-                    text: qsTr("No")
+                    text: sessionStopDialog.standbyOnly ? qsTr("Cancel") : qsTr("No")
                     font.pixelSize: 24
                     Material.roundedScale: Material.SmallScale
                     Material.background: activeFocus ? parent.Material.accent : undefined
@@ -1014,7 +1041,7 @@ Item {
                     Keys.onReturnPressed: clicked()
                     Keys.onEscapePressed: sessionStopDialog.close()
                     onClicked: {
-                        sessionStopDialog.closeAction = 2;
+                        sessionStopDialog.closeAction = sessionStopDialog.standbyOnly ? 0 : 2;
                         sessionStopDialog.close();
                     }
                 }
@@ -1025,6 +1052,7 @@ Item {
     Window {
         id: separateSessionStopWindow
         property int closeAction: 0
+        property bool standbyOnly: false
         readonly property int dialogWidth: 700
         readonly property int dialogHeight: 260
         visible: false
@@ -1042,7 +1070,7 @@ Item {
                 closeAction = 0;
                 view.updateSeparateDialogGeometry(width, height);
                 requestActivate();
-                view.grabInput(separateSleepButton);
+                view.grabInput(standbyOnly ? separateNoButton : separateSleepButton);
             } else {
                 view.releaseInput();
                 if (closeAction)
@@ -1064,7 +1092,7 @@ Item {
 
             Label {
                 Layout.alignment: Qt.AlignCenter
-                text: qsTr("Disconnect Session")
+                text: standbyOnly ? qsTr("Enter Rest Mode?") : qsTr("Disconnect Session")
                 font.bold: true
                 font.pixelSize: 24
             }
@@ -1072,7 +1100,7 @@ Item {
             Label {
                 Layout.topMargin: 10
                 Layout.alignment: Qt.AlignCenter
-                text: qsTr("Do you want the Console to go into sleep mode?")
+                text: standbyOnly ? qsTr("Send a rest mode request and disconnect?") : qsTr("Do you want the Console to go into sleep mode?")
                 font.pixelSize: 20
             }
 
@@ -1086,7 +1114,7 @@ Item {
                     Layout.preferredWidth: 200
                     Layout.minimumHeight: 80
                     Layout.maximumHeight: 80
-                    text: qsTr("Sleep")
+                    text: standbyOnly ? qsTr("Enter Rest Mode") : qsTr("Sleep")
                     font.pixelSize: 24
                     Material.roundedScale: Material.SmallScale
                     Material.background: activeFocus ? parent.Material.accent : undefined
@@ -1104,7 +1132,7 @@ Item {
                     Layout.preferredWidth: 200
                     Layout.minimumHeight: 80
                     Layout.maximumHeight: 80
-                    text: qsTr("No")
+                    text: standbyOnly ? qsTr("Cancel") : qsTr("No")
                     font.pixelSize: 24
                     Material.roundedScale: Material.SmallScale
                     Material.background: activeFocus ? parent.Material.accent : undefined
@@ -1112,7 +1140,7 @@ Item {
                     Keys.onReturnPressed: clicked()
                     Keys.onEscapePressed: separateSessionStopWindow.visible = false
                     onClicked: {
-                        separateSessionStopWindow.closeAction = 2;
+                        separateSessionStopWindow.closeAction = separateSessionStopWindow.standbyOnly ? 0 : 2;
                         separateSessionStopWindow.visible = false;
                     }
                 }
@@ -1290,6 +1318,8 @@ Item {
             if (sessionStopDialog.opened || separateSessionStopWindow.visible)
                 return;
             menuController.close();
+            sessionStopDialog.standbyOnly = false;
+            separateSessionStopWindow.standbyOnly = false;
             if (useSeparateMenuWindow)
                 separateSessionStopWindow.visible = true;
             else

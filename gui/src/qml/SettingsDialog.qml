@@ -167,6 +167,7 @@ DialogView {
     Item {
         TabBar {
             id: bar
+            height: 56
             anchors {
                 top: parent.top
                 left: parent.left
@@ -174,6 +175,8 @@ DialogView {
                 topMargin: 5
             }
             TabButton {
+                width: Math.max(110, implicitWidth)
+                font.pixelSize: 16
                 id: general
                 text: qsTr("General")
                 focusPolicy: Qt.NoFocus
@@ -192,6 +195,8 @@ DialogView {
             }
 
             TabButton {
+                width: Math.max(110, implicitWidth)
+                font.pixelSize: 16
                 id: video
                 text: qsTr("Video")
                 focusPolicy: Qt.NoFocus
@@ -222,6 +227,8 @@ DialogView {
             }
 
             TabButton {
+                width: Math.max(110, implicitWidth)
+                font.pixelSize: 16
                 id: stream
                 text: qsTr("Stream")
                 focusPolicy: Qt.NoFocus
@@ -252,6 +259,8 @@ DialogView {
             }
 
             TabButton {
+                width: Math.max(110, implicitWidth)
+                font.pixelSize: 16
                 text: qsTr("Audio/Wifi")
                 id: audio
                 focusPolicy: Qt.NoFocus
@@ -282,6 +291,8 @@ DialogView {
             }
 
             TabButton {
+                width: Math.max(110, implicitWidth)
+                font.pixelSize: 16
                 text: qsTr("Consoles")
                 id: consoles
                 focusPolicy: Qt.NoFocus
@@ -312,6 +323,8 @@ DialogView {
             }
 
             TabButton {
+                width: Math.max(110, implicitWidth)
+                font.pixelSize: 16
                 text: qsTr("Keys")
                 id: keys
                 focusPolicy: Qt.NoFocus
@@ -342,6 +355,8 @@ DialogView {
             }
 
             TabButton {
+                width: Math.max(110, implicitWidth)
+                font.pixelSize: 16
                 text: qsTr("Controllers")
                 id: controllers
                 focusPolicy: Qt.NoFocus
@@ -372,6 +387,8 @@ DialogView {
             }
 
             TabButton {
+                width: Math.max(110, implicitWidth)
+                font.pixelSize: 16
                 text: qsTr("Remote")
                 id: remote
                 focusPolicy: Qt.NoFocus
@@ -402,6 +419,8 @@ DialogView {
             }
 
             TabButton {
+                width: Math.max(110, implicitWidth)
+                font.pixelSize: 16
                 text: qsTr("Config")
                 id: config
                 focusPolicy: Qt.NoFocus
