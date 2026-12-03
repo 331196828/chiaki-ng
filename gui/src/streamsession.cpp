@@ -13,6 +13,7 @@
 #include "../../lib/src/utils.h"
 
 #include <QKeyEvent>
+#include <QLineF>
 #include <QMutexLocker>
 #include <QtMath>
 #include <atomic>
@@ -528,6 +529,16 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 
 	chiaki_controller_state_set_idle(&keyboard_state);
 	chiaki_controller_state_set_idle(&touch_state);
+	chiaki_controller_state_set_idle(&long_press_state);
+	long_press_timer.setSingleShot(true);
+	long_press_timer.setInterval(connect_info.settings->GetTouchpadLongPressMs());
+	connect(&long_press_timer, &QTimer::timeout, this, [this]() {
+		const auto x = uint16_t(std::clamp(long_press_position.x() / long_press_width, 0.0, 1.0) * PS_TOUCHPAD_MAX_X);
+		const auto y = uint16_t(std::clamp(long_press_position.y() / long_press_height, 0.0, 1.0) * PS_TOUCHPAD_MAX_Y);
+		long_press_touch_id = chiaki_controller_state_start_touch(&long_press_state, x, y);
+		if(long_press_touch_id >= 0) long_press_state.buttons |= CHIAKI_CONTROLLER_BUTTON_TOUCHPAD;
+		SendFeedbackState();
+	});
 	touch_tracker=QMap<int, uint8_t>();
 	mouse_touch_id=-1;
 	dpad_touch_id =-1;
@@ -914,6 +925,84 @@ void StreamSession::GoHome()
 	chiaki_session_go_home(&session);
 }
 
+void StreamSession::HandleLongPressEvent(QEvent *event, qreal width, qreal height)
+{
+	if(width <= 0 || height <= 0) return;
+	bool begin = false, move = false, end = false;
+	QPointF position;
+	if(event->type() == QEvent::TouchCancel || event->type() == QEvent::WindowDeactivate)
+		end = true;
+	else if(event->type() == QEvent::TouchBegin || event->type() == QEvent::TouchUpdate || event->type() == QEvent::TouchEnd)
+	{
+		auto *touch = static_cast<QTouchEvent *>(event);
+		if(event->type() == QEvent::TouchBegin && touch->points().size() == 1 && long_press_id == -1)
+		{
+			long_press_id = touch->points().first().id();
+			position = touch->points().first().position();
+			begin = true;
+		}
+		else if(long_press_id >= 0)
+		{
+			for(const auto &point : touch->points())
+				if(point.id() == long_press_id)
+				{
+					position = point.position();
+					end |= point.state() == QEventPoint::State::Released;
+					move = !end;
+				}
+			if(event->type() == QEvent::TouchEnd) end = true;
+		}
+	}
+	else
+	{
+		auto *mouse = static_cast<QMouseEvent *>(event);
+		// Qt synthesizes mouse events for touch; never count both streams.
+		if(mouse->source() != Qt::MouseEventNotSynthesized) return;
+		position = mouse->position();
+		if(event->type() == QEvent::MouseButtonPress && mouse->button() == Qt::LeftButton && long_press_id == -1)
+		{
+			long_press_id = -2;
+			begin = true;
+		}
+		else if(long_press_id == -2)
+		{
+			end = event->type() == QEvent::MouseButtonRelease && mouse->button() == Qt::LeftButton;
+			move = event->type() == QEvent::MouseMove;
+		}
+	}
+	if(begin)
+	{
+		long_press_origin = long_press_position = position;
+		long_press_width = width; long_press_height = height;
+		long_press_timer.start();
+	}
+	if(move)
+	{
+		long_press_position = position;
+		if(long_press_touch_id < 0 && QLineF(long_press_origin, position).length() > 20.0)
+			end = true;
+		else if(long_press_touch_id >= 0)
+		{
+			const auto x = uint16_t(std::clamp(position.x() / long_press_width, 0.0, 1.0) * PS_TOUCHPAD_MAX_X);
+			const auto y = uint16_t(std::clamp(position.y() / long_press_height, 0.0, 1.0) * PS_TOUCHPAD_MAX_Y);
+			chiaki_controller_state_set_touch_pos(&long_press_state, long_press_touch_id, x, y);
+			SendFeedbackState();
+		}
+	}
+	if(end)
+	{
+		long_press_timer.stop();
+		if(long_press_touch_id >= 0)
+		{
+			chiaki_controller_state_stop_touch(&long_press_state, long_press_touch_id);
+			long_press_touch_id = -1;
+			long_press_state.buttons &= ~CHIAKI_CONTROLLER_BUTTON_TOUCHPAD;
+			SendFeedbackState();
+		}
+		long_press_id = -1;
+	}
+}
+
 void StreamSession::HandleMousePressEvent(QMouseEvent *event)
 {
 	if(!mouse_touch_enabled)
@@ -1176,10 +1265,11 @@ void StreamSession::HandleDpadTouchEvent(ChiakiControllerState *state, bool plac
 void StreamSession::UpdateGamepads()
 {
 #if CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER
+	const auto available_controllers = ControllerManager::GetInstance()->GetAvailableControllers();
 	for(auto controller_id : controllers.keys())
 	{
 		auto controller = controllers[controller_id];
-		if(!controller->IsConnected())
+		if(!available_controllers.contains(controller_id) || !controller->IsConnected())
 		{
 			CHIAKI_LOGI(log.GetChiakiLog(), "Controller %d disconnected", controller->GetDeviceID());
 			controllers.remove(controller_id);
@@ -1198,11 +1288,11 @@ void StreamSession::UpdateGamepads()
 			{
 				haptics_handheld++;
 			}
+			controller->disconnect(this);
 			controller->Unref();
 		}
 	}
 
-	const auto available_controllers = ControllerManager::GetInstance()->GetAvailableControllers();
 	for(auto controller_id : available_controllers)
 	{
 		if(!controllers.contains(controller_id))
@@ -1308,6 +1398,7 @@ void StreamSession::DpadSendFeedbackState()
 #endif
 	chiaki_controller_state_or(&state, &state, &keyboard_state);
 	chiaki_controller_state_or(&state, &state, &touch_state);
+	chiaki_controller_state_or(&state, &state, &long_press_state);
 
 	if(input_block)
 	{
@@ -1376,6 +1467,8 @@ void StreamSession::SendFeedbackState()
 			bridge_input_status = status;
 			emit BridgeInputStatusChanged();
 		}
+		// The isolated long-press state is the only pointer input merged into the bridge.
+		chiaki_controller_state_or(&state, &state, &long_press_state);
 		// With no selected device, send idle immediately (including on removal).
 		chiaki_session_set_controller_state(&session, &state);
 		return;
@@ -1397,6 +1490,7 @@ void StreamSession::SendFeedbackState()
 #endif
 	chiaki_controller_state_or(&state, &state, &keyboard_state);
 	chiaki_controller_state_or(&state, &state, &touch_state);
+	chiaki_controller_state_or(&state, &state, &long_press_state);
 
 	if(input_block)
 	{

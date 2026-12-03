@@ -446,6 +446,8 @@ class Settings : public QObject
 		bool GetKeyboardEnabled() const;
 		void SetKeyboardEnabled(bool enabled);
 
+		int GetTouchpadLongPressMs() const;
+		void SetTouchpadLongPressMs(int ms);
 		bool GetMouseTouchEnabled() const;
 		void SetMouseTouchEnabled(bool enabled);
 

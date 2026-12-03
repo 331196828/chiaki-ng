@@ -8,6 +8,43 @@ import org.streetpea.chiaking
 Pane {
     padding: 0
     id: consolePane
+
+    property url wallpaperSource: ""
+
+    Component.onCompleted: {
+        const wallpapers = [
+            "qrc:/icons/gta6-wallpaper-vice-city.jpg",
+            "qrc:/icons/gta6-wallpaper-leonida-keys.jpg",
+            "qrc:/icons/gta6-wallpaper-key-art.jpg"
+        ]
+        wallpaperSource = wallpapers[Math.floor(Math.random() * wallpapers.length)]
+    }
+
+    background: Item {
+        clip: true
+
+        Rectangle {
+            anchors.fill: parent
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: "#252b33" }
+                GradientStop { position: 1.0; color: "#15191e" }
+            }
+        }
+
+        Image {
+            anchors.fill: parent
+            source: consolePane.wallpaperSource
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            color: "#990b1016"
+            visible: consolePane.wallpaperSource.toString() !== ""
+        }
+    }
+
     Dialog {
         id: bridgeDialog
         title: "Veyra 手柄桥接模式"
@@ -127,13 +164,14 @@ Pane {
         RowLayout {
             anchors {
                 fill: parent
-                leftMargin: 10
-                rightMargin: 10
+                leftMargin: 16
+                rightMargin: 16
             }
+            spacing: 8
 
             Button {
                 Layout.fillHeight: true
-                Layout.preferredWidth: 100
+                Layout.preferredWidth: 64
                 flat: true
                 text: "×"
                 font.pixelSize: 60
@@ -144,11 +182,11 @@ Pane {
 
             Item { Layout.fillWidth: true }
 
-            Button { text: "Veyra 桥接"; onClicked: bridgeDialog.open() }
+            Button { text: "Veyra 桥接"; Layout.preferredWidth: 200; Layout.minimumHeight: 44; onClicked: bridgeDialog.open() }
 
             Button {
                 Layout.fillHeight: true
-                Layout.preferredWidth: 350
+                Layout.preferredWidth: 200
                 flat: true
                 text: qsTr("Create Steam Shortcut")
                 focusPolicy: Qt.NoFocus
@@ -170,7 +208,7 @@ Pane {
 
             Button {
                 Layout.fillHeight: true
-                Layout.preferredWidth: 400
+                Layout.preferredWidth: 200
                 flat: true
                 text: qsTr("Refresh PSN Hosts")
                 icon.source: "qrc:/icons/r1.svg"
@@ -182,16 +220,7 @@ Pane {
 
             Button {
                 Layout.fillHeight: true
-                Layout.preferredWidth: 400
-                flat: true
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: Material.SmallScale
-                visible: !Chiaki.settings.psnAuthToken
-            }
-
-            Button {
-                Layout.fillHeight: true
-                Layout.preferredWidth: 300
+                Layout.preferredWidth: 200
                 flat: true
                 text: qsTr("Add Manual Host")
                 focusPolicy: Qt.NoFocus
@@ -213,7 +242,7 @@ Pane {
             Button {
                 id: settingsButton
                 Layout.fillHeight: true
-                Layout.preferredWidth: 100
+                Layout.preferredWidth: 64
                 flat: true
                 icon.source: "qrc:/icons/settings-20px.svg";
                 icon.width: 50
@@ -290,27 +319,30 @@ Pane {
             RowLayout {
                 anchors {
                     fill: parent
-                    leftMargin: 30
-                    rightMargin: 10
-                    topMargin: 10
-                    bottomMargin: 10
+                    leftMargin: 24
+                    rightMargin: 16
+                    topMargin: 12
+                    bottomMargin: 12
                 }
-                spacing: 50
+                spacing: 20
 
                 Image {
                     Layout.fillHeight: true
-                    Layout.preferredWidth: 150
+                    Layout.preferredWidth: 100
                     fillMode: Image.PreserveAspectFit
                     source: "image://svg/console-ps" + (modelData.ps5 ? "5" : "4") + (modelData.state == "standby" ? "#light_standby" : "#light_on")
                     sourceSize: Qt.size(width, height)
                 }
 
-                Label {
+                ColumnLayout {
                     Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
+                    spacing: 8
+                    Label { text: modelData.name; font.pixelSize: 24; font.bold: true }
+                    Label {
+                    font.pixelSize: 14
+                    color: "#b8bcc2"
                     text: {
                         let t = "";
-                        if (modelData.name)
-                            t += modelData.name + "\n";
                         if (modelData.address)
                             t += qsTr("Address: %1").arg(Chiaki.settings.streamerMode ? "hidden" : modelData.address);
                         if (modelData.mac)
@@ -337,10 +369,13 @@ Pane {
                         }
                         return t;
                     }
+                    }
                 }
 
                 Label {
                     Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
+                    font.pixelSize: 14
+                    color: "#b8bcc2"
                     text: {
                         let t = "";
                         if(modelData.duid)
@@ -473,14 +508,6 @@ Pane {
         source: "qrc:/icons/chiaking-logo-white.svg"
         sourceSize: Qt.size(Math.min(parent.width, parent.height) / 2, Math.min(parent.width, parent.height) / 2)
 
-        PropertyAnimation {
-            target: logoImage
-            property: "opacity"
-            from: 0.05
-            to: 0.20
-            duration: 1000
-            easing.type: Easing.OutCubic
-            running: true
-        }
+        opacity: 0.05
     }
 }

@@ -167,13 +167,16 @@ DialogView {
     Item {
         TabBar {
             id: bar
+            height: 56
             anchors {
                 top: parent.top
                 left: parent.left
                 right: parent.right
-                topMargin: 5
+                topMargin: 4
             }
             TabButton {
+                width: Math.max(110, implicitWidth)
+                font.pixelSize: 16
                 id: general
                 text: qsTr("General")
                 focusPolicy: Qt.NoFocus
@@ -192,6 +195,8 @@ DialogView {
             }
 
             TabButton {
+                width: Math.max(110, implicitWidth)
+                font.pixelSize: 16
                 id: video
                 text: qsTr("Video")
                 focusPolicy: Qt.NoFocus
@@ -222,6 +227,8 @@ DialogView {
             }
 
             TabButton {
+                width: Math.max(110, implicitWidth)
+                font.pixelSize: 16
                 id: stream
                 text: qsTr("Stream")
                 focusPolicy: Qt.NoFocus
@@ -252,6 +259,8 @@ DialogView {
             }
 
             TabButton {
+                width: Math.max(110, implicitWidth)
+                font.pixelSize: 16
                 text: qsTr("Audio/Wifi")
                 id: audio
                 focusPolicy: Qt.NoFocus
@@ -282,6 +291,8 @@ DialogView {
             }
 
             TabButton {
+                width: Math.max(110, implicitWidth)
+                font.pixelSize: 16
                 text: qsTr("Consoles")
                 id: consoles
                 focusPolicy: Qt.NoFocus
@@ -312,6 +323,8 @@ DialogView {
             }
 
             TabButton {
+                width: Math.max(110, implicitWidth)
+                font.pixelSize: 16
                 text: qsTr("Keys")
                 id: keys
                 focusPolicy: Qt.NoFocus
@@ -342,6 +355,8 @@ DialogView {
             }
 
             TabButton {
+                width: Math.max(110, implicitWidth)
+                font.pixelSize: 16
                 text: qsTr("Controllers")
                 id: controllers
                 focusPolicy: Qt.NoFocus
@@ -372,6 +387,8 @@ DialogView {
             }
 
             TabButton {
+                width: Math.max(110, implicitWidth)
+                font.pixelSize: 16
                 text: qsTr("Remote")
                 id: remote
                 focusPolicy: Qt.NoFocus
@@ -402,6 +419,8 @@ DialogView {
             }
 
             TabButton {
+                width: Math.max(110, implicitWidth)
+                font.pixelSize: 16
                 text: qsTr("Config")
                 id: config
                 focusPolicy: Qt.NoFocus
@@ -456,7 +475,7 @@ DialogView {
                             top: parent.top
                             horizontalCenter: parent.horizontalCenter
                         }
-                        spacing: 10
+                        spacing: 12
                         GridLayout {
                             Layout.alignment: Qt.AlignHCenter
                             columns: 3
@@ -632,7 +651,7 @@ DialogView {
                             }
                         }
                         RowLayout {
-                            spacing: 10
+                            spacing: 12
                             visible: Chiaki.settings.streamMenuEnabled
                             Layout.alignment: Qt.AlignHCenter
                             Label {
@@ -1873,7 +1892,7 @@ DialogView {
                             top: parent.top
                             horizontalCenter: parent.horizontalCenter
                         }
-                        spacing: 10
+                        spacing: 12
 
                         Label {
                             text: ""
@@ -2346,6 +2365,12 @@ DialogView {
                                 }
                             }
                         }
+                        Label { text: qsTr("Touchpad long press (ms)") }
+                        SpinBox {
+                            from: 200; to: 2000; stepSize: 50; editable: true
+                            value: Chiaki.settings.touchpadLongPressMs
+                            onValueModified: Chiaki.settings.touchpadLongPressMs = value
+                        }
                         CheckBox {
                             text: qsTr("Enable Mouse Touchpad")
                             checked: {
@@ -2545,7 +2570,7 @@ DialogView {
                             top: parent.top
                             horizontalCenter: parent.horizontalCenter
                         }
-                        spacing: 10
+                        spacing: 12
                         C.Button {
                             Layout.alignment: Qt.AlignHCenter
                             id: controllerMappingChange
@@ -2565,7 +2590,7 @@ DialogView {
                         }
 
                         RowLayout {
-                            spacing: 10
+                            spacing: 12
                             Layout.alignment: Qt.AlignHCenter
                             Label {
                                 Layout.alignment: Qt.AlignRight
@@ -2586,7 +2611,7 @@ DialogView {
                             }
                         }
                         RowLayout {
-                            spacing: 10
+                            spacing: 12
                             Layout.alignment: Qt.AlignHCenter
                             Label {
                                 Layout.alignment: Qt.AlignRight
@@ -2616,7 +2641,7 @@ DialogView {
 
                         RowLayout {
                             id: touchIncrementLayout
-                            spacing: 10
+                            spacing: 12
                             Layout.alignment: Qt.AlignHCenter
                             visible: Chiaki.settings.dpadTouchEnabled
                             Label {
@@ -2658,7 +2683,7 @@ DialogView {
                             }
                         }
                         RowLayout {
-                            spacing: 10
+                            spacing: 12
                             visible: Chiaki.settings.dpadTouchEnabled
                             Layout.alignment: Qt.AlignHCenter
                             Label {
@@ -2748,7 +2773,7 @@ DialogView {
                             }
                         }
                         RowLayout {
-                            spacing: 10
+                            spacing: 12
                             Layout.alignment: Qt.AlignHCenter
                             Label {
                                 Layout.alignment: Qt.AlignRight
@@ -2778,7 +2803,7 @@ DialogView {
                             }
                         }
                         RowLayout {
-                            spacing: 10
+                            spacing: 12
                             Layout.alignment: Qt.AlignHCenter
                             Label {
                                 Layout.alignment: Qt.AlignRight
@@ -2799,7 +2824,7 @@ DialogView {
                             }
                         }
                         RowLayout {
-                            spacing: 10
+                            spacing: 12
                             Layout.alignment: Qt.AlignHCenter
                             Label {
                                 Layout.alignment: Qt.AlignRight

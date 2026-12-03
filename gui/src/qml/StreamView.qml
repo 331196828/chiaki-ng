@@ -13,25 +13,69 @@ Item {
     readonly property int effectiveAudioVideoDisabled: Chiaki.settings.veyraBridgeEnabled ? 3 : Chiaki.settings.audioVideoDisabled
 
     Pane {
+        objectName: "veyraBridgeControls"
         visible: Chiaki.settings.veyraBridgeEnabled
         anchors.centerIn: parent
         z: 100
+        padding: 24
+        width: Math.min(parent.width - 48, 560)
+        background: Rectangle {
+            color: "#ee202124"
+            radius: 12
+            border.color: "#505258"
+        }
         ColumnLayout {
-            Label { text: "Veyra 手柄桥接模式"; font.pixelSize: 24 }
-            Label { text: Chiaki.session && Chiaki.session.connected ? "PS5 连接状态：已连接" : "PS5 连接状态：连接中或已断开" }
-            Label { text: "已识别手柄数：" + Chiaki.controllers.length }
-            Label { text: "手柄输入状态：" + (Chiaki.session ? Chiaki.session.bridgeInputStatus : "未连接") }
-            Button { text: "PS 键"; enabled: !!Chiaki.session; onClicked: Chiaki.sessionGoHome() }
-            Label { text: "后台运行已启用；音视频由 Veyra 和采集卡提供。" }
+            anchors.fill: parent
+            spacing: 12
+            Label { text: "Veyra 手柄桥接模式"; font.pixelSize: 24; font.bold: true; color: "#ffffff" }
+            RowLayout {
+                spacing: 8
+                Rectangle {
+                    width: 12; height: 12; radius: 6
+                    color: Chiaki.session && Chiaki.session.connected ? "#81c995" : (Chiaki.session && !view.sessionError ? "#e6c76a" : "#92969d")
+                }
+                Label {
+                    text: Chiaki.session && Chiaki.session.connected ? "PS5 已连接" : (Chiaki.session && !view.sessionError ? "PS5 连接中" : "PS5 已断开")
+                    font.pixelSize: 16
+                    color: "#d2d5da"
+                }
+            }
+            GridLayout {
+                columns: 2
+                columnSpacing: 24
+                rowSpacing: 8
+                Layout.fillWidth: true
+                Label { text: "已识别手柄数"; color: "#b8bcc2"; font.pixelSize: 16 }
+                Label { text: Chiaki.controllers.length; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; font.bold: true; font.pixelSize: 16 }
+                Label { text: "手柄输入状态"; color: "#b8bcc2"; font.pixelSize: 16 }
+                Label { text: Chiaki.session ? Chiaki.session.bridgeInputStatus : "未连接"; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; font.bold: true; font.pixelSize: 16 }
+            }
+            Button { text: "PS 键"; Layout.fillWidth: true; Layout.preferredHeight: 48; Material.background: Material.accent; enabled: !!Chiaki.session; onClicked: Chiaki.sessionGoHome() }
+            Label { text: "后台运行已启用；音视频由 Veyra 和采集卡提供。"; color: "#b8bcc2"; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
             CheckBox {
                 text: "自动重连（局域网）"
+                Layout.minimumHeight: 44
                 checked: Chiaki.settings.veyraAutoReconnect
                 onToggled: Chiaki.settings.veyraAutoReconnect = checked
             }
-            Button { text: "最小化到系统托盘"; onClicked: Chiaki.minimizeBridgeToTray() }
-            Button { text: "后台运行（最小化）"; onClicked: Chiaki.window.showMinimized() }
-            Button { text: "停止桥接"; onClicked: Chiaki.stopSession(false) }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Button { text: "最小化到系统托盘"; Layout.fillWidth: true; Layout.preferredHeight: 44; flat: true; onClicked: Chiaki.minimizeBridgeToTray() }
+                Button { text: "后台运行（最小化）"; Layout.fillWidth: true; Layout.preferredHeight: 44; flat: true; onClicked: Chiaki.window.showMinimized() }
+                Button { text: "停止桥接"; Layout.fillWidth: true; Layout.preferredHeight: 44; flat: true; onClicked: Chiaki.stopSession(false) }
+            }
         }
+    }
+
+    Label {
+        visible: Chiaki.settings.veyraBridgeEnabled
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 12
+        font.pixelSize: 16
+        color: "#d2d5da"
+        text: "长按面板外的空白区域可按下 PS 触控板"
     }
 
     readonly property var hostWindow: view.Window.window
@@ -52,6 +96,20 @@ Item {
     property int separateDialogY: 0
     property bool sessionStopDialogActive: false
     property bool sessionPinDialogActive: false
+
+    function requestStandby() {
+        if (!Chiaki.session || !Chiaki.session.connected)
+            return;
+        menuController.close();
+        if (useSeparateMenuWindow) {
+            separateSessionStopWindow.standbyOnly = true;
+            separateSessionStopWindow.visible = true;
+        } else {
+            sessionStopDialog.standbyOnly = true;
+            sessionStopDialog.open();
+        }
+        Chiaki.window.requestOverlayUpdate();
+    }
 
     function grabInput(item) {
         Chiaki.window.grabInput();
@@ -317,7 +375,7 @@ Item {
         visible: opacity
         Material.background: Material.accent
 
-        Behavior on opacity { NumberAnimation { duration: 400 } }
+        Behavior on opacity { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
 
         Timer {
             id: networkIndicatorTimer
@@ -335,7 +393,7 @@ Item {
                 anchors {
                     right: parent.right
                     verticalCenter: parent.verticalCenter
-                    rightMargin: 5
+                    rightMargin: 4
                 }
 
                 Label {
@@ -348,11 +406,12 @@ Item {
                         anchors {
                             right: parent.left
                             baseline: parent.baseline
-                            rightMargin: 5
+                            rightMargin: 4
                         }
                         text: parent.visible ? Chiaki.session.measuredBitrate.toFixed(1) : ""
                         color: Material.accent
                         font.bold: true
+                        font.family: "monospace"
                         font.pixelSize: 28
                     }
                 }
@@ -370,11 +429,11 @@ Item {
                         anchors {
                             right: parent.left
                             baseline: parent.baseline
-                            rightMargin: 5
+                            rightMargin: 4
                         }
                         text: parent.visible ? Chiaki.window.queueDepthAverage.toFixed(1) : ""
                         font.bold: true
-                        color: "#90caf9"
+                        color: Material.accent
                         font.pixelSize: 18
                     }
                 }
@@ -392,11 +451,11 @@ Item {
                         anchors {
                             right: parent.left
                             baseline: parent.baseline
-                            rightMargin: 5
+                            rightMargin: 4
                         }
                         text: parent.visible ? qsTr("%1 ms").arg((Chiaki.window.pendingFrameAge * 1000.0).toFixed(0)) : ""
                         font.bold: true
-                        color: "#90caf9"
+                        color: Material.accent
                         font.pixelSize: 18
                     }
                 }
@@ -415,7 +474,7 @@ Item {
                         anchors {
                             right: parent.left
                             baseline: parent.baseline
-                            rightMargin: 5
+                            rightMargin: 4
                         }
                         text: parent.visible ? "%1<font size=\"1\">%</font>".arg((((Chiaki.session && isFinite(Chiaki.session.averagePacketLoss)) ? Chiaki.session.averagePacketLoss : 0) * 100).toFixed(1)) : ""
                         font.bold: true
@@ -438,11 +497,12 @@ Item {
                         anchors {
                             right: parent.left
                             baseline: parent.baseline
-                            rightMargin: 5
+                            rightMargin: 4
                         }
                         text: parent.visible ? Chiaki.window.droppedFrames : ""
                         color: "#ef9a9a"
                         font.bold: true
+                        font.family: "monospace"
                         font.pixelSize: 18
                     }
                 }
@@ -460,11 +520,12 @@ Item {
                         anchors {
                             right: parent.left
                             baseline: parent.baseline
-                            rightMargin: 5
+                            rightMargin: 4
                         }
                         text: parent.visible ? ((Chiaki.session && isFinite(Chiaki.session.framesLost)) ? Chiaki.session.framesLost : 0) : ""
                         color: "#ef9a9a"
                         font.bold: true
+                        font.family: "monospace"
                         font.pixelSize: 18
                     }
                 }
@@ -479,26 +540,27 @@ Item {
             property Item initialFocusItem: closeButton
             anchors.fill: parent
 
-            Canvas {
+            Rectangle {
                 anchors.fill: parent
-                onWidthChanged: requestPaint()
-                onHeightChanged: requestPaint()
-                onPaint: {
-                    let ctx = getContext("2d");
-                    let gradient = ctx.createLinearGradient(0, 0, 0, height);
-                    gradient.addColorStop(0.0, Qt.rgba(0.0, 0.0, 0.0, 0.0));
-                    gradient.addColorStop(0.7, Qt.rgba(0.5, 0.5, 0.5, 0.7));
-                    gradient.addColorStop(1.0, Qt.rgba(0.5, 0.5, 0.5, 0.9));
-                    ctx.fillStyle = gradient;
-                    ctx.fillRect(0, 0, width, height);
-                }
+                color: "#e8202124"
+            }
+
+            Button {
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.margins: 12
+                height: 48
+                text: qsTr("Rest Mode…")
+                font.pixelSize: 16
+                enabled: Chiaki.session && Chiaki.session.connected
+                onClicked: view.requestStandby()
             }
 
             RowLayout {
                 anchors {
                     left: parent.left
                     bottom: parent.bottom
-                    leftMargin: 30
+                    leftMargin: 32
                     bottomMargin: 40
                 }
                 spacing: 0
@@ -507,7 +569,7 @@ Item {
                     id: closeButton
                     Layout.rightMargin: 20
                     text: "×"
-                    padding: 10
+                    padding: 12
                     font.pixelSize: 50
                     down: activeFocus
                     onClicked: {
@@ -522,8 +584,8 @@ Item {
                 }
 
             ToolSeparator {
-                Layout.leftMargin: -10
-                Layout.rightMargin: 10
+                Layout.leftMargin: -12
+                Layout.rightMargin: 12
             }
 
             Slider {
@@ -533,7 +595,7 @@ Item {
                 from: 0
                 to: 128
                 Layout.preferredHeight: 100
-                padding: 10
+                padding: 12
                 stepSize: 1
                 value: Chiaki.settings.audioVolume
                 onMoved: Chiaki.settings.audioVolume = value
@@ -544,7 +606,7 @@ Item {
                     anchors {
                         top: parent.bottom
                         horizontalCenter: parent.horizontalCenter
-                        leftMargin: 10
+                        leftMargin: 12
                     }
                     text: {
                         ((parent.value / 128.0) * 100).toFixed(0) + qsTr("% Volume")
@@ -553,15 +615,15 @@ Item {
             }
 
             ToolSeparator {
-                Layout.leftMargin: -10
-                Layout.rightMargin: -10
+                Layout.leftMargin: -12
+                Layout.rightMargin: -12
             }
 
             ToolButton {
                 id: muteButton
                 Layout.rightMargin: 20
                 text: qsTr("Mic")
-                padding: 10
+                padding: 12
                 checkable: true
                 enabled: Chiaki.session && Chiaki.session.connected
                 checked: Chiaki.session && !Chiaki.session.muted
@@ -575,7 +637,7 @@ Item {
             ToolButton {
                 id: zoomButton
                 text: qsTr("Zoom")
-                padding: 10
+                padding: 12
                 checkable: true
                 checked: Chiaki.window.videoMode == ChiakiWindow.VideoMode.Zoom
                 onToggled: Chiaki.window.videoMode = Chiaki.window.videoMode == ChiakiWindow.VideoMode.Zoom ? ChiakiWindow.VideoMode.Normal : ChiakiWindow.VideoMode.Zoom
@@ -607,7 +669,7 @@ Item {
                     anchors {
                         top: parent.bottom
                         horizontalCenter: parent.horizontalCenter
-                        leftMargin: 10
+                        leftMargin: 12
                     }
                     text: {
                         if(parent.value === -1)
@@ -622,15 +684,15 @@ Item {
             }
 
             ToolSeparator {
-                Layout.leftMargin: -10
-                Layout.rightMargin: -10
+                Layout.leftMargin: -12
+                Layout.rightMargin: -12
             }
 
             ToolButton {
                 id: stretchButton
-                Layout.rightMargin: 50
+                Layout.rightMargin: 48
                 text: qsTr("Stretch")
-                padding: 10
+                padding: 12
                 checkable: true
                 checked: Chiaki.window.videoMode == ChiakiWindow.VideoMode.Stretch
                 onToggled: Chiaki.window.videoMode = Chiaki.window.videoMode == ChiakiWindow.VideoMode.Stretch ? ChiakiWindow.VideoMode.Normal : ChiakiWindow.VideoMode.Stretch
@@ -647,8 +709,11 @@ Item {
 
             ToolButton {
                 id: defaultButton
+                Layout.minimumHeight: 44
+                font.pixelSize: 14
+                background: Rectangle { radius: 4; color: defaultButton.checked ? Material.accent : "transparent" }
                 text: qsTr("Default")
-                padding: 10
+                padding: 12
                 checkable: true
                 checked: Chiaki.window.videoPreset == ChiakiWindow.VideoPreset.Default
                 onToggled: {
@@ -662,14 +727,17 @@ Item {
             }
 
             ToolSeparator {
-                Layout.leftMargin: -10
-                Layout.rightMargin: -10
+                Layout.leftMargin: -12
+                Layout.rightMargin: -12
             }
 
             ToolButton {
                 id: highQualityButton
+                Layout.minimumHeight: 44
+                font.pixelSize: 14
+                background: Rectangle { radius: 4; color: highQualityButton.checked ? Material.accent : "transparent" }
                 text: qsTr("High Quality")
-                padding: 10
+                padding: 12
                 checkable: true
                 checked: Chiaki.window.videoPreset == ChiakiWindow.VideoPreset.HighQuality
                 onToggled: {
@@ -684,8 +752,11 @@ Item {
 
             ToolButton {
                 id: highQualitySpatialButton
+                Layout.minimumHeight: 44
+                font.pixelSize: 14
+                background: Rectangle { radius: 4; color: highQualitySpatialButton.checked ? Material.accent : "transparent" }
                 text: qsTr("HQ + Spatial")
-                padding: 10
+                padding: 12
                 checkable: true
                 checked: Chiaki.window.videoPreset == ChiakiWindow.VideoPreset.HighQualitySpatial
                 onToggled: {
@@ -700,8 +771,11 @@ Item {
 
             ToolButton {
                 id: highQualityAdvancedSpatialButton
+                Layout.minimumHeight: 44
+                font.pixelSize: 14
+                background: Rectangle { radius: 4; color: highQualityAdvancedSpatialButton.checked ? Material.accent : "transparent" }
                 text: qsTr("HQ + Adv Spatial")
-                padding: 10
+                padding: 12
                 checkable: true
                 checked: Chiaki.window.videoPreset == ChiakiWindow.VideoPreset.HighQualityAdvancedSpatial
                 onToggled: {
@@ -715,15 +789,18 @@ Item {
             }
 
             ToolSeparator {
-                Layout.leftMargin: -10
-                Layout.rightMargin: -10
+                Layout.leftMargin: -12
+                Layout.rightMargin: -12
             }
 
             ToolButton {
                 id: customButton
+                Layout.minimumHeight: 44
+                font.pixelSize: 14
+                background: Rectangle { radius: 4; color: customButton.checked ? Material.accent : "transparent" }
                 text: qsTr("Custom")
                 Layout.rightMargin: 40
-                padding: 10
+                padding: 12
                 checkable: true
                 checked: Chiaki.window.videoPreset == ChiakiWindow.VideoPreset.Custom
                 onToggled: {
@@ -739,7 +816,7 @@ Item {
             ToolButton {
                 id: displaySettingsButton
                 text: qsTr("Display")
-                padding: 10
+                padding: 12
                 checkable: false
                 icon.source: "qrc:/icons/settings-20px.svg";
                 onClicked: root.openDisplaySettings()
@@ -761,7 +838,7 @@ Item {
                 id: placeboSettingsButton
                 text: qsTr("Placebo")
                 icon.source: "qrc:/icons/settings-20px.svg";
-                padding: 10
+                padding: 12
                 checkable: false
                 onClicked: root.openPlaceboSettings()
                 KeyNavigation.left: displaySettingsButton
@@ -778,7 +855,7 @@ Item {
                 anchors {
                     right: consoleNameLabel.right
                     bottom: consoleNameLabel.top
-                    bottomMargin: 5
+                    bottomMargin: 4
 
                 }
                 text: "Mbps"
@@ -789,11 +866,12 @@ Item {
                     anchors {
                         right: parent.left
                         baseline: parent.baseline
-                        rightMargin: 5
+                        rightMargin: 4
                     }
                         text: visible && Chiaki.session ? Chiaki.session.measuredBitrate.toFixed(1) : ""
                     color: Material.accent
                     font.bold: true
+                    font.family: "monospace"
                     font.pixelSize: 28
                 }
             }
@@ -803,7 +881,7 @@ Item {
                 anchors {
                     right: parent.right
                     verticalCenter: parent.verticalCenter
-                    rightMargin: 30
+                    rightMargin: 32
                 }
                 text: {
                     if (!Chiaki.session)
@@ -832,11 +910,12 @@ Item {
                             anchors {
                                 right: parent.left
                                 baseline: parent.baseline
-                                rightMargin: 5
+                                rightMargin: 4
                             }
                             text: visible ? "%1<font size=\"1\">%</font>".arg((((Chiaki.session && isFinite(Chiaki.session.averagePacketLoss)) ? Chiaki.session.averagePacketLoss : 0) * 100).toFixed(1)) : ""
                             color: "#ef9a9a" // Material.Red
                             font.bold: true
+                            font.family: "monospace"
                             font.pixelSize: 18
                         }
                     }
@@ -855,11 +934,12 @@ Item {
                             anchors {
                                 right: parent.left
                                 baseline: parent.baseline
-                                rightMargin: 5
+                                rightMargin: 4
                             }
                             text: visible ? Chiaki.window.droppedFrames : ""
                             color: "#ef9a9a" // Material.Red
                             font.bold: true
+                            font.family: "monospace"
                             font.pixelSize: 18
                         }
                     }
@@ -887,7 +967,8 @@ Item {
         Behavior on y {
             NumberAnimation {
                 id: inlineMenuAnimation
-                duration: 250
+                duration: 200
+                easing.type: Easing.OutCubic
                 onRunningChanged: {
                     if (!running && !menuController.open) {
                         menuController.closing = false;
@@ -924,6 +1005,7 @@ Item {
             root.openPlaceboSettings();
         }
         onMainViewRequested: root.showMainView()
+        onStandbyRequested: view.requestStandby()
         onCloseAnimationFinished: {
             if (view.hostWindow)
                 view.hostWindow.requestActivate();
@@ -935,6 +1017,7 @@ Item {
     Popup {
         id: sessionStopDialog
         property int closeAction: 0
+        property bool standbyOnly: false
         parent: Overlay.overlay
         x: Math.round((root.width - width) / 2)
         y: Math.round((root.height - height) / 2)
@@ -956,7 +1039,7 @@ Item {
         ColumnLayout {
             Label {
                 Layout.alignment: Qt.AlignCenter
-                text: qsTr("Disconnect Session")
+                text: sessionStopDialog.standbyOnly ? qsTr("Enter Rest Mode?") : qsTr("Disconnect Session")
                 font.bold: true
                 font.pixelSize: 24
             }
@@ -964,7 +1047,7 @@ Item {
             Label {
                 Layout.topMargin: 10
                 Layout.alignment: Qt.AlignCenter
-                text: qsTr("Do you want the Console to go into sleep mode?")
+                text: sessionStopDialog.standbyOnly ? qsTr("Send a rest mode request and disconnect?") : qsTr("Do you want the Console to go into sleep mode?")
                 font.pixelSize: 20
             }
 
@@ -978,14 +1061,14 @@ Item {
                     Layout.preferredWidth: 200
                     Layout.minimumHeight: 80
                     Layout.maximumHeight: 80
-                    text: qsTr("Sleep")
+                    text: sessionStopDialog.standbyOnly ? qsTr("Enter Rest Mode") : qsTr("Sleep")
                     font.pixelSize: 24
                     Material.roundedScale: Material.SmallScale
                     Material.background: activeFocus ? parent.Material.accent : undefined
                     KeyNavigation.right: noButton
                     Keys.onReturnPressed: clicked()
                     Keys.onEscapePressed: sessionStopDialog.close()
-                    onVisibleChanged: if (visible) view.grabInput(sleepButton)
+                    onVisibleChanged: if (visible) view.grabInput(sessionStopDialog.standbyOnly ? noButton : sleepButton)
                     onClicked: {
                         sessionStopDialog.closeAction = 1;
                         sessionStopDialog.close();
@@ -997,7 +1080,7 @@ Item {
                     Layout.preferredWidth: 200
                     Layout.minimumHeight: 80
                     Layout.maximumHeight: 80
-                    text: qsTr("No")
+                    text: sessionStopDialog.standbyOnly ? qsTr("Cancel") : qsTr("No")
                     font.pixelSize: 24
                     Material.roundedScale: Material.SmallScale
                     Material.background: activeFocus ? parent.Material.accent : undefined
@@ -1005,7 +1088,7 @@ Item {
                     Keys.onReturnPressed: clicked()
                     Keys.onEscapePressed: sessionStopDialog.close()
                     onClicked: {
-                        sessionStopDialog.closeAction = 2;
+                        sessionStopDialog.closeAction = sessionStopDialog.standbyOnly ? 0 : 2;
                         sessionStopDialog.close();
                     }
                 }
@@ -1016,6 +1099,7 @@ Item {
     Window {
         id: separateSessionStopWindow
         property int closeAction: 0
+        property bool standbyOnly: false
         readonly property int dialogWidth: 700
         readonly property int dialogHeight: 260
         visible: false
@@ -1033,7 +1117,7 @@ Item {
                 closeAction = 0;
                 view.updateSeparateDialogGeometry(width, height);
                 requestActivate();
-                view.grabInput(separateSleepButton);
+                view.grabInput(standbyOnly ? separateNoButton : separateSleepButton);
             } else {
                 view.releaseInput();
                 if (closeAction)
@@ -1055,7 +1139,7 @@ Item {
 
             Label {
                 Layout.alignment: Qt.AlignCenter
-                text: qsTr("Disconnect Session")
+                text: standbyOnly ? qsTr("Enter Rest Mode?") : qsTr("Disconnect Session")
                 font.bold: true
                 font.pixelSize: 24
             }
@@ -1063,7 +1147,7 @@ Item {
             Label {
                 Layout.topMargin: 10
                 Layout.alignment: Qt.AlignCenter
-                text: qsTr("Do you want the Console to go into sleep mode?")
+                text: standbyOnly ? qsTr("Send a rest mode request and disconnect?") : qsTr("Do you want the Console to go into sleep mode?")
                 font.pixelSize: 20
             }
 
@@ -1077,7 +1161,7 @@ Item {
                     Layout.preferredWidth: 200
                     Layout.minimumHeight: 80
                     Layout.maximumHeight: 80
-                    text: qsTr("Sleep")
+                    text: standbyOnly ? qsTr("Enter Rest Mode") : qsTr("Sleep")
                     font.pixelSize: 24
                     Material.roundedScale: Material.SmallScale
                     Material.background: activeFocus ? parent.Material.accent : undefined
@@ -1095,7 +1179,7 @@ Item {
                     Layout.preferredWidth: 200
                     Layout.minimumHeight: 80
                     Layout.maximumHeight: 80
-                    text: qsTr("No")
+                    text: standbyOnly ? qsTr("Cancel") : qsTr("No")
                     font.pixelSize: 24
                     Material.roundedScale: Material.SmallScale
                     Material.background: activeFocus ? parent.Material.accent : undefined
@@ -1103,7 +1187,7 @@ Item {
                     Keys.onReturnPressed: clicked()
                     Keys.onEscapePressed: separateSessionStopWindow.visible = false
                     onClicked: {
-                        separateSessionStopWindow.closeAction = 2;
+                        separateSessionStopWindow.closeAction = separateSessionStopWindow.standbyOnly ? 0 : 2;
                         separateSessionStopWindow.visible = false;
                     }
                 }
@@ -1281,6 +1365,8 @@ Item {
             if (sessionStopDialog.opened || separateSessionStopWindow.visible)
                 return;
             menuController.close();
+            sessionStopDialog.standbyOnly = false;
+            separateSessionStopWindow.standbyOnly = false;
             if (useSeparateMenuWindow)
                 separateSessionStopWindow.visible = true;
             else

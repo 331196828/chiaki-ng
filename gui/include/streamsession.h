@@ -226,6 +226,12 @@ class StreamSession : public QObject
 		float PS_TOUCHPAD_MAX_X, PS_TOUCHPAD_MAX_Y;
 		ChiakiControllerState keyboard_state;
 		ChiakiControllerState touch_state;
+		ChiakiControllerState long_press_state;
+		QTimer long_press_timer;
+		QPointF long_press_origin, long_press_position;
+		qreal long_press_width = 1, long_press_height = 1;
+		int long_press_id = -1;
+		int8_t long_press_touch_id = -1;
 		QMap<int, uint8_t> touch_tracker;
 		int8_t mouse_touch_id;
 		ChiakiControllerState dpad_touch_state;
@@ -343,6 +349,7 @@ class StreamSession : public QObject
 
 		QString GetBridgeInputStatus() const { return bridge_input_status; }
 		bool IsConnected()	{ return connected; }
+		bool IsVeyraBridge() const { return veyra_bridge; }
 		bool IsConnecting()	{ return connect_timer.isValid(); }
 
 		void Start();
@@ -372,6 +379,7 @@ class StreamSession : public QObject
 		ChiakiPiDecoder *GetPiDecoder()	{ return pi_decoder; }
 #endif
 		void HandleKeyboardEvent(QKeyEvent *event);
+		void HandleLongPressEvent(QEvent *event, qreal width, qreal height);
 		void HandleTouchEvent(QTouchEvent *event, qreal width, qreal height);
 		void HandleDpadTouchEvent(ChiakiControllerState *state, bool placeholder = false);
 		void HandleMouseReleaseEvent(QMouseEvent *event);

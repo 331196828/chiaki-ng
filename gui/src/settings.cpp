@@ -987,6 +987,15 @@ void Settings::SetKeyboardEnabled(bool enabled)
 	settings.setValue("settings/keyboard_enabled", enabled);
 }
 
+int Settings::GetTouchpadLongPressMs() const
+{
+	return qBound(200, settings.value("settings/touchpad_long_press_ms", 400).toInt(), 2000);
+}
+void Settings::SetTouchpadLongPressMs(int ms)
+{
+	settings.setValue("settings/touchpad_long_press_ms", qBound(200, ms, 2000));
+}
+
 bool Settings::GetMouseTouchEnabled() const
 {
 	return settings.value("settings/mouse_touch_enabled", true).toBool();
