@@ -2371,12 +2371,6 @@ DialogView {
                             value: Chiaki.settings.touchpadLongPressMs
                             onValueModified: Chiaki.settings.touchpadLongPressMs = value
                         }
-                        Label { text: qsTr("Extra PS button (replaces its original action; default: Start / Menu)") }
-                        ComboBox {
-                            model: ["guide", "back", "start", "a", "b", "x", "y", "leftshoulder", "rightshoulder", "leftstick", "rightstick", "dpup", "dpdown", "dpleft", "dpright"]
-                            currentIndex: Math.max(0, model.indexOf(Chiaki.settings.psButtonSource))
-                            onActivated: Chiaki.settings.psButtonSource = currentText
-                        }
                         CheckBox {
                             text: qsTr("Enable Mouse Touchpad")
                             checked: {

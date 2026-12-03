@@ -448,8 +448,6 @@ class Settings : public QObject
 
 		int GetTouchpadLongPressMs() const;
 		void SetTouchpadLongPressMs(int ms);
-		QString GetPsButtonSource() const;
-		void SetPsButtonSource(const QString &source);
 		bool GetMouseTouchEnabled() const;
 		void SetMouseTouchEnabled(bool enabled);
 

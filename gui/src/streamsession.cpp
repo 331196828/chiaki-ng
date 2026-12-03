@@ -530,7 +530,6 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	chiaki_controller_state_set_idle(&keyboard_state);
 	chiaki_controller_state_set_idle(&touch_state);
 	chiaki_controller_state_set_idle(&long_press_state);
-	ps_button_source = connect_info.settings->GetPsButtonSource();
 	long_press_timer.setSingleShot(true);
 	long_press_timer.setInterval(connect_info.settings->GetTouchpadLongPressMs());
 	connect(&long_press_timer, &QTimer::timeout, this, [this]() {
@@ -1390,7 +1389,7 @@ void StreamSession::DpadSendFeedbackState()
 
 	for(auto controller : controllers)
 	{
-		auto controller_state = controller->GetState(ps_button_source);
+		auto controller_state = controller->GetState();
 		chiaki_controller_state_or(&state, &state, &controller_state);
 	}
 
@@ -1459,7 +1458,7 @@ void StreamSession::SendFeedbackState()
 		}
 		auto controller = controllers.value(veyra_controller_id);
 		if(controller && controller->IsConnected())
-			state = controller->GetState(ps_button_source);
+			state = controller->GetState();
 		const QString status = controller && controller->IsConnected()
 			? controller->GetName() + QStringLiteral(" · 按键 0x") + QString::number(state.buttons, 16)
 			: QStringLiteral("所选手柄未连接，已释放输入");
@@ -1482,7 +1481,7 @@ void StreamSession::SendFeedbackState()
 
 	for(auto controller : controllers)
 	{
-		auto controller_state = controller->GetState(ps_button_source);
+		auto controller_state = controller->GetState();
 		chiaki_controller_state_or(&state, &state, &controller_state);
 	}
 
