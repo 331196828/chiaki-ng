@@ -2758,8 +2758,11 @@ void QmlMainWindow::grabInput()
 {
     setCursor(Qt::ArrowCursor);
     grab_input++;
-    if (session)
+    if (session) {
+        if (session->IsVeyraBridge())
+            session->CancelTouchpadPress();
         session->BlockInput(grab_input);
+    }
 }
 
 void QmlMainWindow::releaseInput()
@@ -7703,27 +7706,30 @@ bool QmlMainWindow::nvidiaCard() const
 
 bool QmlMainWindow::event(QEvent *event)
 {
-    // Bridge sessions only forward the selected SDL controller. Keep pointer and keyboard events in QML.
-    const bool forward_to_session = session && !session->IsVeyraBridge() && !grab_input;
-    // A long press on bridge controls must remain a panel interaction.
+    const auto type = event->type();
+    const bool bridge_session = session && session->IsVeyraBridge();
+    const bool forward_to_session = session && !bridge_session && !grab_input;
+    const bool bridge_double_click = bridge_session && type == QEvent::MouseButtonDblClick;
+    // Presses on bridge controls stay in QML.
     bool bridge_control_press = false;
-    if (session && session->IsVeyraBridge() &&
-            (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::TouchBegin)) {
+    bool pointer_in_window = true;
+    if (bridge_session && (type == QEvent::MouseButtonPress || bridge_double_click || type == QEvent::TouchBegin)) {
         auto *controls = quick_window->findChild<QQuickItem *>(QStringLiteral("veyraBridgeControls"));
         QPointF pos;
-        if (event->type() == QEvent::MouseButtonPress)
+        if (type != QEvent::TouchBegin)
             pos = static_cast<QMouseEvent *>(event)->position();
         else if (!static_cast<QTouchEvent *>(event)->points().isEmpty())
             pos = static_cast<QTouchEvent *>(event)->points().first().position();
+        pointer_in_window = QRectF(0, 0, width(), height()).contains(pos);
         if (controls && controls->isVisible())
             bridge_control_press = controls->contains(controls->mapFromScene(pos));
     }
-    if (session && (!grab_input || event->type() == QEvent::WindowDeactivate) && !bridge_control_press && (event->type() == QEvent::MouseMove ||
-            event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonRelease ||
-            event->type() == QEvent::TouchBegin || event->type() == QEvent::TouchUpdate ||
-            event->type() == QEvent::TouchEnd || event->type() == QEvent::TouchCancel ||
-            event->type() == QEvent::WindowDeactivate))
-        session->HandleLongPressEvent(event, width(), height());
+    bool touchpad_handled = false;
+    if (session && (!grab_input || type == QEvent::WindowDeactivate) && !bridge_control_press && pointer_in_window &&
+            (type == QEvent::MouseMove || type == QEvent::MouseButtonPress || type == QEvent::MouseButtonRelease ||
+            bridge_double_click || type == QEvent::TouchBegin || type == QEvent::TouchUpdate ||
+            type == QEvent::TouchEnd || type == QEvent::TouchCancel || type == QEvent::WindowDeactivate))
+        touchpad_handled = session->HandleTouchpadPointerEvent(event, width(), height(), bridge_session);
     switch (event->type()) {
     case QEvent::MouseMove:
     case QEvent::MouseButtonPress:
@@ -7774,6 +7780,11 @@ bool QmlMainWindow::event(QEvent *event)
     case QEvent::TouchBegin:
     case QEvent::TouchUpdate:
     case QEvent::TouchEnd:
+        if (bridge_session && touchpad_handled) {
+            // Accept TouchBegin so Qt delivers the rest of the gesture to this window.
+            event->accept();
+            return true;
+        }
         if (forward_to_session) {
             session->HandleTouchEvent(static_cast<QTouchEvent*>(event), width(), height());
             return true;

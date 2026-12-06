@@ -532,13 +532,7 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	chiaki_controller_state_set_idle(&long_press_state);
 	long_press_timer.setSingleShot(true);
 	long_press_timer.setInterval(connect_info.settings->GetTouchpadLongPressMs());
-	connect(&long_press_timer, &QTimer::timeout, this, [this]() {
-		const auto x = uint16_t(std::clamp(long_press_position.x() / long_press_width, 0.0, 1.0) * PS_TOUCHPAD_MAX_X);
-		const auto y = uint16_t(std::clamp(long_press_position.y() / long_press_height, 0.0, 1.0) * PS_TOUCHPAD_MAX_Y);
-		long_press_touch_id = chiaki_controller_state_start_touch(&long_press_state, x, y);
-		if(long_press_touch_id >= 0) long_press_state.buttons |= CHIAKI_CONTROLLER_BUTTON_TOUCHPAD;
-		SendFeedbackState();
-	});
+	connect(&long_press_timer, &QTimer::timeout, this, &StreamSession::StartTouchpadPress);
 	touch_tracker=QMap<int, uint8_t>();
 	mouse_touch_id=-1;
 	dpad_touch_id =-1;
@@ -925,25 +919,53 @@ void StreamSession::GoHome()
 	chiaki_session_go_home(&session);
 }
 
-void StreamSession::HandleLongPressEvent(QEvent *event, qreal width, qreal height)
+void StreamSession::StartTouchpadPress()
 {
-	if(width <= 0 || height <= 0) return;
+	const auto x = uint16_t(std::clamp(long_press_position.x() / long_press_width, 0.0, 1.0) * PS_TOUCHPAD_MAX_X);
+	const auto y = uint16_t(std::clamp(long_press_position.y() / long_press_height, 0.0, 1.0) * PS_TOUCHPAD_MAX_Y);
+	long_press_touch_id = chiaki_controller_state_start_touch(&long_press_state, x, y);
+	if(long_press_touch_id >= 0)
+		long_press_state.buttons |= CHIAKI_CONTROLLER_BUTTON_TOUCHPAD;
+	SendFeedbackState();
+}
+
+void StreamSession::CancelTouchpadPress()
+{
+	long_press_timer.stop();
+	long_press_id = -1;
+	if(long_press_touch_id >= 0)
+	{
+		chiaki_controller_state_stop_touch(&long_press_state, long_press_touch_id);
+		long_press_touch_id = -1;
+		long_press_state.buttons &= ~CHIAKI_CONTROLLER_BUTTON_TOUCHPAD;
+		SendFeedbackState();
+	}
+}
+
+bool StreamSession::HandleTouchpadPointerEvent(QEvent *event, qreal width, qreal height, bool immediate)
+{
+	if((width <= 0 || height <= 0) && (!immediate || long_press_id == -1))
+		return false;
 	bool begin = false, move = false, end = false;
 	QPointF position;
-	if(event->type() == QEvent::TouchCancel || event->type() == QEvent::WindowDeactivate)
+	if(event->type() == QEvent::WindowDeactivate)
 		end = true;
+	else if(event->type() == QEvent::TouchCancel)
+		end = !immediate || long_press_id >= 0;
 	else if(event->type() == QEvent::TouchBegin || event->type() == QEvent::TouchUpdate || event->type() == QEvent::TouchEnd)
 	{
 		auto *touch = static_cast<QTouchEvent *>(event);
-		if(event->type() == QEvent::TouchBegin && touch->points().size() == 1 && long_press_id == -1)
+		const auto &points = touch->points();
+		if(event->type() == QEvent::TouchBegin && long_press_id == -1 &&
+				(immediate ? !points.isEmpty() : points.size() == 1))
 		{
-			long_press_id = touch->points().first().id();
-			position = touch->points().first().position();
+			long_press_id = points.first().id();
+			position = points.first().position();
 			begin = true;
 		}
 		else if(long_press_id >= 0)
 		{
-			for(const auto &point : touch->points())
+			for(const auto &point : points)
 				if(point.id() == long_press_id)
 				{
 					position = point.position();
@@ -957,9 +979,11 @@ void StreamSession::HandleLongPressEvent(QEvent *event, qreal width, qreal heigh
 	{
 		auto *mouse = static_cast<QMouseEvent *>(event);
 		// Qt synthesizes mouse events for touch; never count both streams.
-		if(mouse->source() != Qt::MouseEventNotSynthesized) return;
+		if(mouse->source() != Qt::MouseEventNotSynthesized) return false;
 		position = mouse->position();
-		if(event->type() == QEvent::MouseButtonPress && mouse->button() == Qt::LeftButton && long_press_id == -1)
+		const bool mouse_press = event->type() == QEvent::MouseButtonPress ||
+				(immediate && event->type() == QEvent::MouseButtonDblClick);
+		if(mouse_press && mouse->button() == Qt::LeftButton && long_press_id == -1)
 		{
 			long_press_id = -2;
 			begin = true;
@@ -974,7 +998,11 @@ void StreamSession::HandleLongPressEvent(QEvent *event, qreal width, qreal heigh
 	{
 		long_press_origin = long_press_position = position;
 		long_press_width = width; long_press_height = height;
-		long_press_timer.start();
+		// Each gesture starts one touch, either here or from the long-press timer.
+		if(immediate)
+			StartTouchpadPress();
+		else
+			long_press_timer.start();
 	}
 	if(move)
 	{
@@ -990,17 +1018,8 @@ void StreamSession::HandleLongPressEvent(QEvent *event, qreal width, qreal heigh
 		}
 	}
 	if(end)
-	{
-		long_press_timer.stop();
-		if(long_press_touch_id >= 0)
-		{
-			chiaki_controller_state_stop_touch(&long_press_state, long_press_touch_id);
-			long_press_touch_id = -1;
-			long_press_state.buttons &= ~CHIAKI_CONTROLLER_BUTTON_TOUCHPAD;
-			SendFeedbackState();
-		}
-		long_press_id = -1;
-	}
+		CancelTouchpadPress();
+	return begin || move || end;
 }
 
 void StreamSession::HandleMousePressEvent(QMouseEvent *event)
@@ -1467,7 +1486,7 @@ void StreamSession::SendFeedbackState()
 			bridge_input_status = status;
 			emit BridgeInputStatusChanged();
 		}
-		// The isolated long-press state is the only pointer input merged into the bridge.
+		// Merge the isolated touchpad pointer state into the selected controller state.
 		chiaki_controller_state_or(&state, &state, &long_press_state);
 		// With no selected device, send idle immediately (including on removal).
 		chiaki_session_set_controller_state(&session, &state);

@@ -342,6 +342,7 @@ class StreamSession : public QObject
 #endif
 		void QueueRumbleHaptics(uint16_t strength);
 		void ConnectRumbleHaptics();
+		void StartTouchpadPress();
 
 	public:
 		explicit StreamSession(const StreamSessionConnectInfo &connect_info, QObject *parent = nullptr);
@@ -379,7 +380,8 @@ class StreamSession : public QObject
 		ChiakiPiDecoder *GetPiDecoder()	{ return pi_decoder; }
 #endif
 		void HandleKeyboardEvent(QKeyEvent *event);
-		void HandleLongPressEvent(QEvent *event, qreal width, qreal height);
+		bool HandleTouchpadPointerEvent(QEvent *event, qreal width, qreal height, bool immediate);
+		void CancelTouchpadPress();
 		void HandleTouchEvent(QTouchEvent *event, qreal width, qreal height);
 		void HandleDpadTouchEvent(ChiakiControllerState *state, bool placeholder = false);
 		void HandleMouseReleaseEvent(QMouseEvent *event);
