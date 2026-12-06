@@ -205,18 +205,24 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_ctrl_join(ChiakiCtrl *ctrl)
 	return chiaki_thread_join(&ctrl->thread, NULL);
 }
 
-CHIAKI_EXPORT void chiaki_ctrl_fini(ChiakiCtrl *ctrl)
-{
-	chiaki_stop_pipe_fini(&ctrl->stop_pipe);
-	chiaki_stop_pipe_fini(&ctrl->notif_pipe);
-	chiaki_mutex_fini(&ctrl->notif_mutex);
-	free(ctrl->login_pin);
-}
-
 static void ctrl_message_queue_free(ChiakiCtrlMessageQueue *queue)
 {
 	free(queue->payload);
 	free(queue);
+}
+
+CHIAKI_EXPORT void chiaki_ctrl_fini(ChiakiCtrl *ctrl)
+{
+	while(ctrl->msg_queue)
+	{
+		ChiakiCtrlMessageQueue *msg = ctrl->msg_queue;
+		ctrl->msg_queue = msg->next;
+		ctrl_message_queue_free(msg);
+	}
+	chiaki_stop_pipe_fini(&ctrl->stop_pipe);
+	chiaki_stop_pipe_fini(&ctrl->notif_pipe);
+	chiaki_mutex_fini(&ctrl->notif_mutex);
+	free(ctrl->login_pin);
 }
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_ctrl_send_message(ChiakiCtrl *ctrl, uint16_t type, const uint8_t *payload, size_t payload_size)
@@ -508,7 +514,14 @@ static void *ctrl_thread_func(void *user)
 				ChiakiCtrlMessageQueue *msg = ctrl->msg_queue;
 				ctrl->msg_queue = msg->next;
 				chiaki_mutex_unlock(&ctrl->notif_mutex);
-				ctrl_message_send(ctrl, msg->type, msg->payload, msg->payload_size);
+				ChiakiErrorCode send_err = ctrl_message_send(ctrl, msg->type, msg->payload, msg->payload_size);
+				if(msg->type == CTRL_MESSAGE_TYPE_GOTO_BED)
+				{
+					ChiakiEvent event = { 0 };
+					event.type = CHIAKI_EVENT_REST_MODE_SENT;
+					event.rest_mode_send_error = send_err;
+					chiaki_session_send_event(ctrl->session, &event);
+				}
 				ctrl_message_queue_free(msg);
 				chiaki_mutex_lock(&ctrl->notif_mutex);
 			}

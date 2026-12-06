@@ -303,6 +303,11 @@ Pane {
                     Chiaki.wakeUpHost(index);
             }
 
+            function standbyHost() {
+                const mac = modelData.mac;
+                root.showConfirmDialog(qsTr("Enter Rest Mode?"), qsTr("Do you want to put this console into rest mode?"), () => Chiaki.standbyHost(mac));
+            }
+
             function deleteHost() {
                 if (modelData.manual)
                     root.showConfirmDialog(qsTr("Delete Console"), qsTr("Are you sure you want to delete this console?"), () => {Chiaki.deleteHost(index)});
@@ -420,6 +425,17 @@ Pane {
                             source: root.controllerButton("box")
                             visible: delegate.highlighted
                         }
+                    }
+
+                    Button {
+                        Layout.alignment: Qt.AlignCenter
+                        text: qsTr("Rest Mode")
+                        flat: true
+                        padding: 20
+                        visible: modelData.ps5 && modelData.registered && !modelData.duid && modelData.discovered && modelData.state !== "standby"
+                        focusPolicy: Qt.NoFocus
+                        onClicked: delegate.standbyHost()
+                        Material.roundedScale: Material.SmallScale
                     }
 
                     Button {

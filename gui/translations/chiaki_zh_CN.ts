@@ -47,10 +47,29 @@ This enables:
         <message><source>Title ID: %1</source><translation>游戏 ID：%1</translation></message>
         <message><source>Delete</source><translation>删除</translation></message>
         <message><source>Hide</source><translation>隐藏</translation></message>
+        <message><source>Rest Mode</source><translation>待机</translation></message>
+        <message><source>Enter Rest Mode?</source><translation>进入待机模式？</translation></message>
+        <message><source>Do you want to put this console into rest mode?</source><translation>确定要让这台主机进入待机模式吗？</translation></message>
         <message><source>Wake Up</source><translation>唤醒</translation></message>
         <message><source>Update Console Pin</source><translation>更新主机 PIN</translation></message>
         <message><source>Official Steam artwork + controller layout</source><translation>官方 Steam 封面与手柄布局</translation></message>
         <message><source>Remote Play via PSN</source><translation>通过 PSN 远程游玩</translation></message>
+    </context>
+    <context>
+        <name>QmlBackend</name>
+        <message><source>Rest mode failed</source><translation>进入待机模式失败</translation></message>
+        <message><source>Connection failed</source><translation>连接失败</translation></message>
+        <message><source>The registered PS5 is no longer available for rest mode.</source><translation>这台已注册的 PS5 当前无法进入待机模式。</translation></message>
+        <message><source>Another Remote Play session is already active.</source><translation>已有另一个远程游玩会话正在运行。</translation></message>
+        <message><source>A rest mode request is already in progress.</source><translation>正在处理待机请求。</translation></message>
+        <message><source>Could not connect to the console.
+%1</source><translation>无法连接主机。
+%1</translation></message>
+        <message><source>Could not send the rest mode request.
+%1</source><translation>无法发送待机请求。
+%1</translation></message>
+        <message><source>Timed out while putting the console into rest mode.</source><translation>等待主机进入待机模式时超时。</translation></message>
+        <message><source>The console requires a valid login PIN. Update the console PIN and try again.</source><translation>主机需要有效的登录 PIN。请更新主机 PIN 后重试。</translation></message>
     </context>
     <context>
         <name>RegistDialog</name>

@@ -171,6 +171,7 @@ typedef enum {
 	CHIAKI_EVENT_HAPTIC_INTENSITY,
 	CHIAKI_EVENT_TRIGGER_INTENSITY,
 	CHIAKI_EVENT_VIDEO_FEC_FAILURE,
+	CHIAKI_EVENT_REST_MODE_SENT,
 } ChiakiEventType;
 
 typedef struct chiaki_event_t
@@ -196,6 +197,7 @@ typedef struct chiaki_event_t
 		ChiakiDualSenseEffectIntensity intensity;
 		char server_nickname[0x20];
 		ChiakiVideoFecFailureEvent video_fec_failure;
+		ChiakiErrorCode rest_mode_send_error; // local control write result
 	};
 } ChiakiEvent;
 
