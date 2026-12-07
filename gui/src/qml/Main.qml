@@ -7,7 +7,6 @@ import org.streetpea.chiaking
 
 Item {
     id: root
-    property list<Item> restoreFocusItems
     property bool initialAsk: false
     readonly property Item bridgeControls: stack.currentItem?.bridgeControls ?? null
     readonly property bool preferSeparateStreamSettingsWindows: Chiaki.window.runtimeRendererBackend === 1 && Chiaki.session
@@ -25,20 +24,6 @@ Item {
         }
         return "image://svg/button-%1#%2".arg(type).arg(name);
     }
-    function grabInput(item) {
-        Chiaki.window.grabInput();
-        restoreFocusItems.push(Window.window.activeFocusItem);
-        if (item)
-            item.forceActiveFocus(Qt.TabFocusReason);
-    }
-
-    function releaseInput() {
-        Chiaki.window.releaseInput();
-        let item = restoreFocusItems.pop();
-        if (item && item.visible)
-            item.forceActiveFocus(Qt.TabFocusReason);
-    }
-
     function autoRegister(auto, host, ps5) {
         if(auto)
             Chiaki.autoRegister()
@@ -47,14 +32,14 @@ Item {
     }
 
     function openDisplaySettings() {
-        useSeparateStreamSettingsWindows = preferSeparateStreamSettingsWindows;
-        const loader = useSeparateStreamSettingsWindows ? separateDisplaySettingsLoader : displaySettingsLoader;
+        const separate = preferSeparateStreamSettingsWindows;
+        const loader = separate ? separateDisplaySettingsLoader : displaySettingsLoader;
         if(loader.status == Loader.Ready)
         {
-            if(placeboSettingsRect.opacity || displaySettingsRect.opacity || colorMappingSettingsRect.opacity)
-                closeDialog();
+            closeStreamSettings();
+            useSeparateStreamSettingsWindows = separate;
             displaySettingsRect.opacity = 0.8;
-            grabInput(loader);
+            Chiaki.window.grabInput(displaySettingsRect, loader);
             if (!loader.item.restoreFocusItem) {
                 let item = loader.item.mainItem.nextItemInFocusChain();
                 if (item)
@@ -66,15 +51,14 @@ Item {
         }
     }
     function openPlaceboSettings() {
-        if (!displaySettingsRect.opacity && !placeboSettingsRect.opacity && !colorMappingSettingsRect.opacity)
-            useSeparateStreamSettingsWindows = preferSeparateStreamSettingsWindows;
-        const loader = useSeparateStreamSettingsWindows ? separatePlaceboSettingsLoader : placeboSettingsLoader;
+        const separate = preferSeparateStreamSettingsWindows;
+        const loader = separate ? separatePlaceboSettingsLoader : placeboSettingsLoader;
         if(loader.status == Loader.Ready)
         {
-            if(placeboSettingsRect.opacity || displaySettingsRect.opacity || colorMappingSettingsRect.opacity)
-                closeDialog();
+            closeStreamSettings();
+            useSeparateStreamSettingsWindows = separate;
             placeboSettingsRect.opacity = 0.8;
-            grabInput(loader);
+            Chiaki.window.grabInput(placeboSettingsRect, loader);
             if (!loader.item.restoreFocusItem) {
                 let item = loader.item.mainItem.nextItemInFocusChain();
                 if (item)
@@ -86,54 +70,38 @@ Item {
         }
     }
 
+    function closeStreamSettings() {
+        let panel, loader;
+        if (displaySettingsRect.opacity) {
+            panel = displaySettingsRect;
+            loader = useSeparateStreamSettingsWindows ? separateDisplaySettingsLoader : displaySettingsLoader;
+        } else if (placeboSettingsRect.opacity) {
+            panel = placeboSettingsRect;
+            loader = useSeparateStreamSettingsWindows ? separatePlaceboSettingsLoader : placeboSettingsLoader;
+        } else if (colorMappingSettingsRect.opacity) {
+            panel = colorMappingSettingsRect;
+            loader = useSeparateStreamSettingsWindows ? separateColorMappingSettingsLoader : colorMappingSettingsLoader;
+        } else {
+            return false;
+        }
+        if (loader.item)
+            loader.item.restoreFocusItem = loader.Window.window?.activeFocusItem ?? null;
+        panel.opacity = 0.0;
+        Chiaki.window.releaseInput(panel);
+        useSeparateStreamSettingsWindows = false;
+        return true;
+    }
+
     function closeDialog() {
-       if(displaySettingsRect.opacity) {
-        displaySettingsRect.opacity = 0.0;
-        const loader = useSeparateStreamSettingsWindows ? separateDisplaySettingsLoader : displaySettingsLoader;
-        loader.item.restoreFocusItem = Window.window.activeFocusItem;
-        releaseInput();
-        useSeparateStreamSettingsWindows = false;
-       }
-       else if(placeboSettingsRect.opacity) {
-        placeboSettingsRect.opacity = 0.0;
-        const loader = useSeparateStreamSettingsWindows ? separatePlaceboSettingsLoader : placeboSettingsLoader;
-        loader.item.restoreFocusItem = Window.window.activeFocusItem;
-        releaseInput();
-        useSeparateStreamSettingsWindows = false;
-       }
-       else if(colorMappingSettingsRect.opacity) {
-        releaseInput();
-        colorMappingSettingsRect.opacity = 0.0;
-        const loader = useSeparateStreamSettingsWindows ? separateColorMappingSettingsLoader : colorMappingSettingsLoader;
-        loader.item.restoreFocusItem = Window.window.activeFocusItem;
-        root.openPlaceboSettings();
-       }
-       else
-        stack.pop();
+        const returnToPlacebo = !!colorMappingSettingsRect.opacity;
+        if (!closeStreamSettings())
+            stack.pop();
+        else if (returnToPlacebo)
+            openPlaceboSettings();
     }
 
     function showMainView() {
-        if(displaySettingsRect.opacity) {
-            displaySettingsRect.opacity = 0.0;
-            const loader = useSeparateStreamSettingsWindows ? separateDisplaySettingsLoader : displaySettingsLoader;
-            loader.item.restoreFocusItem = Window.window.activeFocusItem;
-            releaseInput();
-            useSeparateStreamSettingsWindows = false;
-        }
-        else if(placeboSettingsRect.opacity) {
-            placeboSettingsRect.opacity = 0.0;
-            const loader = useSeparateStreamSettingsWindows ? separatePlaceboSettingsLoader : placeboSettingsLoader;
-            loader.item.restoreFocusItem = Window.window.activeFocusItem;
-            releaseInput();
-            useSeparateStreamSettingsWindows = false;
-        }
-        else if(colorMappingSettingsRect.opacity) {
-            colorMappingSettingsRect.opacity = 0.0;
-            const loader = useSeparateStreamSettingsWindows ? separateColorMappingSettingsLoader : colorMappingSettingsLoader;
-            loader.item.restoreFocusItem = Window.window.activeFocusItem;
-            releaseInput();
-            useSeparateStreamSettingsWindows = false;
-        }
+        closeStreamSettings();
         if (stack.depth > 1)
             stack.pop(stack.get(0));
         else
@@ -141,10 +109,12 @@ Item {
     }
 
     function showStreamView() {
+        closeStreamSettings();
         stack.replace(stack.get(0), streamViewComponent);
     }
 
     function showPsnView() {
+        closeStreamSettings();
         stack.replace(stack.get(0), psnViewComponent, {}, StackView.Immediate)
     }
 
@@ -207,7 +177,7 @@ Item {
             const loader = useSeparateStreamSettingsWindows ? separateColorMappingSettingsLoader : colorMappingSettingsLoader;
             if(loader.status == Loader.Ready)
             {
-                grabInput(loader);
+                Chiaki.window.grabInput(colorMappingSettingsRect, loader);
                 colorMappingSettingsRect.opacity = 0.8;
                 if (!loader.item.restoreFocusItem) {
                     let item = loader.item.mainItem.nextItemInFocusChain();
@@ -339,6 +309,7 @@ Item {
         width: Math.round(root.width)
         height: separateDisplaySettingsLoader.item ? Math.min(Math.round(root.height), Math.round(separateDisplaySettingsLoader.item.gridHeight + 140)) : 500
         onVisibleChanged: if (visible) requestActivate()
+        onClosing: if (displaySettingsRect.opacity) root.closeDialog()
 
         Shortcut {
             sequence: "Ctrl+O"
@@ -369,6 +340,7 @@ Item {
         width: Math.round(root.width)
         height: Math.min(Math.round(root.height), 650)
         onVisibleChanged: if (visible) requestActivate()
+        onClosing: if (placeboSettingsRect.opacity) root.closeDialog()
 
         Shortcut {
             sequence: "Ctrl+O"
@@ -399,6 +371,7 @@ Item {
         width: Math.round(root.width)
         height: Math.min(Math.round(root.height), 600)
         onVisibleChanged: if (visible) requestActivate()
+        onClosing: if (colorMappingSettingsRect.opacity) root.closeDialog()
 
         Shortcut {
             sequence: "Ctrl+O"

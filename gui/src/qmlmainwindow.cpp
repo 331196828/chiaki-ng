@@ -4,6 +4,7 @@
 #include "chiaki/log.h"
 #include "chiaki/time.h"
 #include "streamsession.h"
+#include "sessionlog.h"
 
 #include <qpa/qplatformnativeinterface.h>
 
@@ -25,6 +26,7 @@ extern "C" {
 #include <QColor>
 #include <QDebug>
 #include <QElapsedTimer>
+#include <QMetaEnum>
 #include <QThread>
 #include <QShortcut>
 #include <QStandardPaths>
@@ -2754,25 +2756,39 @@ void QmlMainWindow::setKeepVideo(bool keep)
     emit keepVideoChanged();
 }
 
-void QmlMainWindow::grabInput()
+void QmlMainWindow::grabInput(QObject *owner, QQuickItem *focus_item)
 {
+    const auto matches_owner = [owner](const InputGrab &grab) { return grab.owner == owner; };
+    if (!owner || std::any_of(input_grabs.cbegin(), input_grabs.cend(), matches_owner))
+        return;
+    input_grabs.append(InputGrab{owner, quick_window->activeFocusItem(),
+        connect(owner, &QObject::destroyed, this, &QmlMainWindow::releaseInput)});
     setCursor(Qt::ArrowCursor);
-    grab_input++;
     if (session) {
         session->CancelTouchpadPress();
-        session->BlockInput(grab_input);
+        session->BlockInput(true);
     }
+    if (focus_item)
+        focus_item->forceActiveFocus(Qt::TabFocusReason);
 }
 
-void QmlMainWindow::releaseInput()
+void QmlMainWindow::releaseInput(QObject *owner)
 {
-    if (!grab_input)
+    auto grab = std::find_if(input_grabs.begin(), input_grabs.end(),
+        [owner](const InputGrab &entry) { return entry.owner == owner; });
+    if (grab == input_grabs.end())
         return;
-    grab_input--;
-    if (!grab_input && has_video && settings->GetHideCursor())
+    const auto restore_focus = grab->restore_focus;
+    disconnect(grab->destroyed);
+    auto next = input_grabs.erase(grab);
+    if (next != input_grabs.end())
+        next->restore_focus = restore_focus;
+    else if (restore_focus && restore_focus->isVisible())
+        restore_focus->forceActiveFocus(Qt::TabFocusReason);
+    if (input_grabs.isEmpty() && has_video && settings->GetHideCursor())
         setCursor(Qt::BlankCursor);
     if (session)
-        session->BlockInput(grab_input);
+        session->BlockInput(!input_grabs.isEmpty());
 }
 
 void QmlMainWindow::requestOverlayUpdate()
@@ -4836,6 +4852,17 @@ void QmlMainWindow::doneOpenGLContextCurrent()
 
 void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
 {
+    if constexpr (TouchpadDiagnosticsEnabled) {
+        AppendTouchpadDiagnostic(QStringLiteral("startup bridge_setting=%1 grab_input=%2")
+            .arg(settings->GetVeyraBridgeEnabled()).arg(input_grabs.size()));
+        const auto log_window_state = [this] {
+            AppendTouchpadDiagnostic(QStringLiteral("window_state visibility=%1 active=%2 grab_input=%3")
+                .arg(QMetaEnum::fromType<QWindow::Visibility>().valueToKey(visibility()))
+                .arg(isActive()).arg(input_grabs.size()));
+        };
+        connect(this, &QWindow::visibilityChanged, this, log_window_state);
+        connect(this, &QWindow::activeChanged, this, log_window_state);
+    }
     bypass_frame_queue = settings->GetDirectFrameMapping();
     render_backend = settings->GetRenderBackend();
     setSurfaceType(render_backend == RenderBackend::Vulkan ? QWindow::VulkanSurface : QWindow::OpenGLSurface);
@@ -5166,9 +5193,13 @@ renderer_backend_ready:
         session = s;
         stream_session_active.storeRelease(s ? 1 : 0);
         startup_video_visible_generation.fetchAndAddRelaxed(1);
-        grab_input = 0;
+        if constexpr (TouchpadDiagnosticsEnabled) {
+            AppendTouchpadDiagnostic(QStringLiteral("session_%1 is_veyra_bridge=%2 bridge_setting=%3 grab_input=%4")
+                .arg(s ? "start" : "end", s ? (s->IsVeyraBridge() ? "1" : "0") : "n/a")
+                .arg(this->settings->GetVeyraBridgeEnabled()).arg(input_grabs.size()));
+        }
         if (session)
-            session->BlockInput(0);
+            session->BlockInput(!input_grabs.isEmpty());
         // Only drain at session end (teardown): prevents frame_mix use-after-free.
         // At session start draining would visibly freeze the connecting UI, so the
         // queue reset below waits only for a render that is drawing queued frames.
@@ -5853,7 +5884,7 @@ void QmlMainWindow::completeStartupVideoVisibility(quint64 generation)
 
     has_video = true;
     startup_first_real_frame_queued_pending_visibility.storeRelease(0);
-    if (!grab_input && settings->GetHideCursor())
+    if (input_grabs.isEmpty() && settings->GetHideCursor())
         setCursor(Qt::BlankCursor);
     emit hasVideoChanged();
     startup_video_visible_refresh_pending.storeRelease(1);
@@ -7706,30 +7737,68 @@ bool QmlMainWindow::nvidiaCard() const
 bool QmlMainWindow::event(QEvent *event)
 {
     const auto type = event->type();
+    const auto grab_input = input_grabs.size();
     const bool bridge_session = session && session->IsVeyraBridge();
     const bool forward_to_session = session && !bridge_session && !grab_input;
     const bool bridge_double_click = bridge_session && type == QEvent::MouseButtonDblClick;
     const bool pointer_press = type == QEvent::MouseButtonPress || bridge_double_click || type == QEvent::TouchBegin;
-    // Presses on bridge controls stay in QML.
-    bool bridge_control_press = false;
-    bool pointer_in_window = true;
-    if (bridge_session && pointer_press) {
-        auto *controls = quick_item ? quick_item->property("bridgeControls").value<QQuickItem *>() : nullptr;
-        QPointF pos;
-        if (type != QEvent::TouchBegin)
-            pos = static_cast<QMouseEvent *>(event)->position();
-        else if (!static_cast<QTouchEvent *>(event)->points().isEmpty())
-            pos = static_cast<QTouchEvent *>(event)->points().first().position();
-        pointer_in_window = QRectF(0, 0, width(), height()).contains(pos);
-        if (controls && controls->isVisible())
-            bridge_control_press = controls->contains(controls->mapFromScene(pos));
+    const bool mouse_event = type == QEvent::MouseMove || type == QEvent::MouseButtonPress ||
+        type == QEvent::MouseButtonRelease || type == QEvent::MouseButtonDblClick;
+    const bool touch_event = type == QEvent::TouchBegin || type == QEvent::TouchUpdate ||
+        type == QEvent::TouchEnd || type == QEvent::TouchCancel;
+    const bool log_pointer = TouchpadDiagnosticsEnabled && (event->isPointerEvent() || touch_event);
+    const bool gate_press = bridge_session && pointer_press;
+    QPointF position;
+    bool has_position = false;
+    bool hit_bridge_controls = false;
+    bool inside_window = false;
+    if ((gate_press || log_pointer) && event->isPointerEvent()) {
+        const auto *pointer = static_cast<const QPointerEvent *>(event);
+        if (pointer->pointCount() > 0) {
+            position = pointer->points().first().position();
+            has_position = true;
+        }
     }
+    if (has_position) {
+        inside_window = QRectF(0, 0, width(), height()).contains(position);
+        auto *controls = quick_item ? quick_item->property("bridgeControls").value<QQuickItem *>() : nullptr;
+        if (controls && controls->isVisible())
+            hit_bridge_controls = controls->contains(controls->mapFromScene(position));
+    }
+    // Presses on bridge controls stay in QML.
+    const bool bridge_control_press = gate_press && hit_bridge_controls;
+    const bool pointer_in_window = !gate_press || inside_window;
+    const char *touchpad_route = "session_handler";
     bool touchpad_handled = false;
-    if (session && (!grab_input || type == QEvent::WindowDeactivate) && !bridge_control_press && pointer_in_window &&
-            (type == QEvent::MouseMove || type == QEvent::MouseButtonPress || type == QEvent::MouseButtonRelease ||
-            bridge_double_click || type == QEvent::TouchBegin || type == QEvent::TouchUpdate ||
-            type == QEvent::TouchEnd || type == QEvent::TouchCancel || type == QEvent::WindowDeactivate))
+    if (!session)
+        touchpad_route = "no_session";
+    else if (grab_input && type != QEvent::WindowDeactivate)
+        touchpad_route = "input_grabbed";
+    else if (bridge_control_press)
+        touchpad_route = "bridge_controls";
+    else if (!pointer_in_window)
+        touchpad_route = "outside_window";
+    else if (touch_event || (mouse_event && (type != QEvent::MouseButtonDblClick || bridge_double_click)) ||
+            type == QEvent::WindowDeactivate)
         touchpad_handled = session->HandleTouchpadPointerEvent(event, width(), height(), bridge_session);
+    else
+        touchpad_route = "event_not_used";
+    const auto pointer_result = [&](bool handled) {
+        if (!log_pointer)
+            return handled;
+        const bool has_mouse_source = mouse_event || (type >= QEvent::NonClientAreaMouseMove &&
+            type <= QEvent::NonClientAreaMouseButtonDblClick);
+        const QString source = has_mouse_source ? QString::number(static_cast<QMouseEvent *>(event)->source()) : QStringLiteral("n/a");
+        const QString pos = has_position ? QStringLiteral("%1,%2").arg(position.x()).arg(position.y()) : QStringLiteral("n/a");
+        AppendTouchpadDiagnostic(QStringLiteral("pointer event=%1 pos=%2 source=%3 inside_window=%4 bridge_controls=%5"
+            " grab_input=%6 bridge_session=%7 touchpad_handled=%8 route=%9 accepted=%10 event_handled=%11")
+            .arg(QMetaEnum::fromType<QEvent::Type>().valueToKey(type), pos, source)
+            .arg(has_position ? (inside_window ? "1" : "0") : "n/a")
+            .arg(has_position ? (hit_bridge_controls ? "1" : "0") : "n/a")
+            .arg(grab_input).arg(bridge_session).arg(touchpad_handled).arg(touchpad_route)
+            .arg(event->isAccepted()).arg(handled));
+        return handled;
+    };
     if (session && pointer_press)
         qCDebug(chiakiGui) << "Touchpad press" << type << "bridge" << bridge_session
                            << "input grabs" << grab_input << "bridge controls" << bridge_control_press
@@ -7737,7 +7806,7 @@ bool QmlMainWindow::event(QEvent *event)
     if (bridge_session && touchpad_handled && type != QEvent::WindowDeactivate) {
         // Keep a claimed gesture out of QML and accept TouchBegin for subsequent updates.
         event->accept();
-        return true;
+        return pointer_result(true);
     }
     switch (event->type()) {
     case QEvent::MouseMove:
@@ -7745,14 +7814,14 @@ bool QmlMainWindow::event(QEvent *event)
     case QEvent::MouseButtonRelease:
         if (forward_to_session) {
             if (static_cast<QMouseEvent*>(event)->source() != Qt::MouseEventNotSynthesized)
-                return true;
+                return pointer_result(true);
             if (event->type() == QEvent::MouseMove)
                 session->HandleMouseMoveEvent(static_cast<QMouseEvent*>(event), width(), height());
             else if (event->type() == QEvent::MouseButtonPress)
                 session->HandleMousePressEvent(static_cast<QMouseEvent*>(event));
             else if (event->type() == QEvent::MouseButtonRelease)
                 session->HandleMouseReleaseEvent(static_cast<QMouseEvent*>(event));
-            return true;
+            return pointer_result(true);
         }
         QGuiApplication::sendEvent(quick_window, event);
         break;
@@ -7792,10 +7861,10 @@ bool QmlMainWindow::event(QEvent *event)
         if (forward_to_session) {
             session->HandleTouchEvent(static_cast<QTouchEvent*>(event), width(), height());
             event->accept();
-            return true;
+            return pointer_result(true);
         }
         QGuiApplication::sendEvent(quick_window, event);
-        return true;
+        return pointer_result(true);
     case QEvent::Close:
         if (!backend->closeRequested()) {
             event->ignore();
@@ -7842,7 +7911,7 @@ bool QmlMainWindow::event(QEvent *event)
         break;
     }
 
-    return ret;
+    return pointer_result(ret);
 }
 
 QObject *QmlMainWindow::focusObject() const

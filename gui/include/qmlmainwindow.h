@@ -8,6 +8,7 @@
 #include <QWindow>
 #include <QQuickWindow>
 #include <QLoggingCategory>
+#include <QPointer>
 #include <deque>
 #include <atomic>
 
@@ -146,8 +147,8 @@ public:
     VideoPreset videoPreset() const;
     void setVideoPreset(VideoPreset mode);
 
-    Q_INVOKABLE void grabInput();
-    Q_INVOKABLE void releaseInput();
+    Q_INVOKABLE void grabInput(QObject *owner, QQuickItem *focus_item);
+    Q_INVOKABLE void releaseInput(QObject *owner);
     Q_INVOKABLE void requestOverlayUpdate();
     Q_INVOKABLE void setOverlayInteractionActive(bool active);
     Q_INVOKABLE void setStatsOverlayActive(bool active);
@@ -313,7 +314,12 @@ private:
     QAtomicInteger<int> overlay_interaction_active = 0;
     bool keep_video = false;
     RenderBackend render_backend = RenderBackend::Vulkan;
-    int grab_input = 0;
+    struct InputGrab {
+        QObject *owner;
+        QPointer<QQuickItem> restore_focus;
+        QMetaObject::Connection destroyed;
+    };
+    QList<InputGrab> input_grabs;
     int dropped_frames = 0;
     bool is_window_adjustable = false;
     bool is_stream_window_adjustable = false;

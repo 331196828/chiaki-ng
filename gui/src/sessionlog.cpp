@@ -203,6 +203,32 @@ QString GetLogBaseDir()
 	return dir.absolutePath();
 }
 
+void AppendTouchpadDiagnostic(const QString &message)
+{
+	static QMutex mutex;
+	QMutexLocker locker(&mutex);
+	static QFile file;
+	// Open once per process. Keep earlier sessions for comparison with the latest trace.
+	static const bool opened = [] {
+		const auto dir = GetLogBaseDir();
+		if(!dir.isEmpty())
+		{
+			file.setFileName(QDir(dir).filePath(QStringLiteral("veyra-touchpad.log")));
+			if(file.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
+				return true;
+			qWarning("Could not open the Veyra touchpad diagnostic log (%s)", qPrintable(file.errorString()));
+		}
+		else
+			qWarning("Could not create the Veyra touchpad diagnostic log directory");
+		return false;
+	}();
+	if(!opened)
+		return;
+	const auto timestamp = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+	file.write((timestamp + QLatin1Char(' ') + message + QLatin1Char('\n')).toUtf8());
+	file.flush();
+}
+
 QString CreateLogFilename()
 {
 	static const QString date_format = "yyyy-MM-dd_HH-mm-ss-zzzzzz";

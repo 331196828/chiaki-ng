@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
 // Built by check-touchpad.py using the window and session methods under test.
 #include <QGuiApplication>
+#include <QDir>
+#include <QFile>
 #include <QLineF>
 #include <QLoggingCategory>
+#include <QMetaEnum>
+#include <QPointer>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QQmlComponent>
@@ -11,12 +15,17 @@
 #include <QTimer>
 #include <algorithm>
 #include <cassert>
+#include <iterator>
 #include <memory>
 
 #include "bridgecontrollerselection.h"
 #include <chiaki/session.h>
 
 Q_LOGGING_CATEGORY(chiakiGui, "chiaki.gui", QtInfoMsg)
+
+constexpr bool TouchpadDiagnosticsEnabled = true;
+void AppendTouchpadDiagnostic(const QString &message);
+QString GetLogBaseDir();
 
 struct Controller
 {
@@ -125,13 +134,13 @@ public:
     QuickWindow quick_storage;
     QuickWindow *quick_window = &quick_storage;
     QQuickItem *quick_item = nullptr;
-    int grab_input = 0;
+    /* INPUT_GRAB_FIELDS */
     bool has_video = false;
     int fullscreen_toggles = 0;
     void fullscreenTime() { ++fullscreen_toggles; }
     void normalTime() { ++fullscreen_toggles; }
-    void grabInput();
-    void releaseInput();
+    void grabInput(QObject *owner, QQuickItem *focus_item);
+    void releaseInput(QObject *owner);
     bool event(QEvent *event) override;
 };
 
@@ -179,8 +188,11 @@ Item {
     property alias menu: menuController
     property alias errorText: errorTitleLabel.text
     Item { id: spinner }
-    function grabInput(item) { grabs++; }
-    function releaseInput() { if (grabs > 0) grabs--; }
+    QtObject {
+        id: testWindow
+        function grabInput(owner, item) { view.grabs++; }
+        function releaseInput(owner) { if (view.grabs > 0) view.grabs--; }
+    }
     function updateOverlayInteractionActive() {}
     Component {
         id: menuContentComponent
@@ -206,11 +218,17 @@ Item {
     assert(view->property("grabs").toInt() == 0);
     qInfo("PASS showing an open menu again does not leave input grabbed");
 
+    menu->setProperty("closing", true);
+    menu->setProperty("lastToggleTime", 0);
+    assert(QMetaObject::invokeMethod(menu, "toggle"));
+    assert(!menu->property("open").toBool());
+    assert(view->property("grabs").toInt() == 0);
+    qInfo("PASS the menu cannot leave a second grab during its close animation");
+
     view->setProperty("errorText", "Test error");
     assert(view->property("grabs").toInt() == 1);
     view->setProperty("errorText", "");
-    window.grab_input = view->property("grabs").toInt();
-    assert(window.grab_input == 0);
+    assert(view->property("grabs").toInt() == 0);
     QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, start);
     expect_touch(*window.session, 479);
     QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, start);
@@ -221,6 +239,12 @@ Item {
 int main(int argc, char **argv)
 {
     QGuiApplication application(argc, argv);
+    const auto log_dir = GetLogBaseDir();
+    assert(!log_dir.isEmpty());
+    QFile trace(QDir(log_dir).filePath(QStringLiteral("veyra-touchpad.log")));
+    assert(trace.open(QIODevice::WriteOnly));
+    trace.write("earlier run\n");
+    trace.close();
     QmlMainWindow window;
     window.resize(1000, 500);
     window.show();
@@ -281,12 +305,38 @@ int main(int argc, char **argv)
     expect_released(bridge);
     QTest::touchEvent(&window, device).release(0, start).commit();
     QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, start);
-    window.grabInput();
+    QObject grab_owner;
+    window.grabInput(&grab_owner, nullptr);
     expect_released(bridge);
     assert(history_event(bridge, sender.history_packet_len - 1)[0] == 0xc0);
     QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, start);
-    window.releaseInput();
+    window.releaseInput(&grab_owner);
     qInfo("PASS cancel and input grab clear contact in the outgoing history");
+
+    auto closing_owner = std::make_unique<QObject>();
+    window.grabInput(closing_owner.get(), nullptr);
+    window.grabInput(closing_owner.get(), nullptr);
+    assert(window.input_grabs.size() == 1);
+    window.grabInput(&grab_owner, nullptr);
+    closing_owner.reset();
+    assert(window.input_grabs.size() == 1);
+    QObject stale_owner;
+    window.releaseInput(&stale_owner);
+    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, start);
+    expect_released(bridge);
+    window.releaseInput(&grab_owner);
+    assert(window.input_grabs.isEmpty());
+    QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, start);
+    expect_touch(bridge, 479);
+    QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, start);
+    qInfo("PASS duplicate acquisitions, owner destruction and stale releases preserve the remaining grab");
+
+    QMouseEvent synthesized_only(QEvent::MouseButtonPress, start, start, start, Qt::LeftButton,
+                                 Qt::LeftButton, Qt::NoModifier, Qt::MouseEventSynthesizedBySystem);
+    const auto before_synthesized = sender.history_seq_num;
+    QCoreApplication::sendEvent(&window, &synthesized_only);
+    assert(sender.history_seq_num == before_synthesized);
+    expect_released(bridge);
 
     QQmlEngine engine;
     QQmlComponent fixture(&engine);
@@ -340,4 +390,16 @@ Item {
     expect_released(regular);
     assert(regular.legacy_mouse_events == 4);
     qInfo("PASS ordinary sessions retain 400 ms long press and legacy mouse forwarding");
+
+    assert(trace.open(QIODevice::ReadOnly));
+    const auto entries = trace.readAll();
+    assert(entries.startsWith("earlier run\n"));
+    assert(entries.contains("pointer event=MouseButtonPress pos=250,250 source=1 inside_window=1 bridge_controls=0"
+                            " grab_input=0 bridge_session=1 touchpad_handled=0 route=session_handler"));
+    assert(entries.contains("touchpad event=MouseButtonPress decision=ignored reason=synthesized_mouse"));
+    assert(entries.contains("touchpad_handled=0 route=bridge_controls"));
+    assert(entries.contains("touchpad_handled=0 route=input_grabbed"));
+    assert(entries.contains("bridge_feedback touch_active=1 pointer_touch_active=1 input_block="));
+    assert(entries.contains("bridge_feedback touch_active=0 pointer_touch_active=0 input_block="));
+    qInfo("PASS diagnostic file appends pointer source, routing, touchpad decisions and bridge feedback");
 }

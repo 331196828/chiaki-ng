@@ -227,6 +227,9 @@ class StreamSession : public QObject
 		ChiakiControllerState keyboard_state;
 		ChiakiControllerState touch_state;
 		ChiakiControllerState long_press_state;
+		int logged_bridge_input_block = -1;
+		bool logged_bridge_touch_active = false;
+		bool logged_bridge_pointer_active = false;
 		QTimer long_press_timer;
 		QPointF long_press_origin, long_press_position;
 		qreal long_press_width = 1, long_press_height = 1;

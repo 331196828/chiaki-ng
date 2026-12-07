@@ -77,13 +77,12 @@ Item {
         anchors.bottomMargin: 12
         font.pixelSize: 16
         color: "#d2d5da"
-        text: "长按面板外的空白区域可按下 PS 触控板"
+        text: "轻点面板外的空白区域可按下 PS 触控板"
     }
 
     readonly property var hostWindow: view.Window.window
     property bool sessionError: false
     property bool sessionLoading: true
-    property list<Item> restoreFocusItems
     readonly property bool useSeparateMenuWindow: Chiaki.window.runtimeRendererBackend === 1
     readonly property int streamMenuHeight: 200
     readonly property bool streamStatsVisible: Chiaki.settings.showStreamStats && Chiaki.session && !(menuController.open || menuController.closing) && !sessionLoading && !sessionError && !(view.effectiveAudioVideoDisabled & 0x02)
@@ -111,20 +110,6 @@ Item {
             sessionStopDialog.open();
         }
         Chiaki.window.requestOverlayUpdate();
-    }
-
-    function grabInput(item) {
-        Chiaki.window.grabInput();
-        restoreFocusItems.push(hostWindow ? hostWindow.activeFocusItem : null);
-        if (item)
-            item.forceActiveFocus(Qt.TabFocusReason);
-    }
-
-    function releaseInput() {
-        Chiaki.window.releaseInput();
-        let item = restoreFocusItems.pop();
-        if (item && item.visible)
-            item.forceActiveFocus(Qt.TabFocusReason);
     }
 
     function updateSeparateMenuGeometry() {
@@ -167,7 +152,17 @@ Item {
         errorTextLabel.text = "";
         sessionLoading = !(Chiaki.window.loadingTransitionComplete || (view.effectiveAudioVideoDisabled & 0x02));
     }
-    StackView.onDeactivating: menuController.close()
+    StackView.onDeactivating: {
+        menuController.close();
+        sessionStopDialog.close();
+        sessionPinDialog.close();
+        separateSessionStopWindow.visible = false;
+        separateSessionPinWindow.visible = false;
+        Chiaki.window.releaseInput(sessionStopDialog);
+        Chiaki.window.releaseInput(sessionPinDialog);
+        Chiaki.window.releaseInput(errorTitleLabel);
+        Chiaki.window.releaseInput(cantDisplayMessage);
+    }
     StackView.onDeactivated: Chiaki.window.keepVideo = false
 
     Component.onCompleted: {
@@ -200,7 +195,7 @@ Item {
         property real lastToggleTime: 0
         function toggle() {
             var now = Date.now();
-            if (now - lastToggleTime < 200)
+            if (closing || now - lastToggleTime < 200)
                 return;
             lastToggleTime = now;
             if (open)
@@ -208,11 +203,11 @@ Item {
             else {
                 if (useSeparateMenuWindow) {
                     view.updateSeparateMenuGeometry();
-                    view.grabInput(null);
+                    Chiaki.window.grabInput(menuController, null);
                 }
                 open = true;
                 if (!useSeparateMenuWindow)
-                    view.grabInput(inlineMenuContent.item?.initialFocusItem);
+                    Chiaki.window.grabInput(menuController, inlineMenuContent.item?.initialFocusItem ?? null);
             }
             view.updateOverlayInteractionActive();
         }
@@ -222,7 +217,7 @@ Item {
                 return;
             closing = true;
             open = false;
-            view.releaseInput();
+            Chiaki.window.releaseInput(menuController);
             view.updateOverlayInteractionActive();
         }
     }
@@ -304,7 +299,6 @@ Item {
 
             Label {
                 id: errorTitleLabel
-                property bool inputGrabbed: false
                 anchors {
                     bottom: spinner.top
                     horizontalCenter: spinner.horizontalCenter
@@ -312,13 +306,10 @@ Item {
                 font.pixelSize: 24
                 visible: text
                 onVisibleChanged: {
-                    if (inputGrabbed === visible)
-                        return;
-                    inputGrabbed = visible;
                     if (visible)
-                        view.grabInput(errorTitleLabel);
+                        Chiaki.window.grabInput(errorTitleLabel, errorTitleLabel);
                     else
-                        view.releaseInput();
+                        Chiaki.window.releaseInput(errorTitleLabel);
                 }
                 Keys.onReturnPressed: root.showMainView()
                 Keys.onEscapePressed: root.showMainView()
@@ -350,9 +341,9 @@ Item {
         onVisibleChanged: {
             if (visible) {
                 menuController.close();
-                view.grabInput(goToHomeButton);
+                Chiaki.window.grabInput(cantDisplayMessage, goToHomeButton);
             } else {
-                view.releaseInput();
+                Chiaki.window.releaseInput(cantDisplayMessage);
             }
         }
 
@@ -1034,11 +1025,13 @@ Item {
         padding: 30
         onAboutToShow: {
             closeAction = 0;
+            Chiaki.window.grabInput(sessionStopDialog, null);
             sessionStopDialogActive = true;
             view.updateOverlayInteractionActive();
         }
+        onOpened: (standbyOnly ? noButton : sleepButton).forceActiveFocus(Qt.TabFocusReason)
         onClosed: {
-            view.releaseInput();
+            Chiaki.window.releaseInput(sessionStopDialog);
             sessionStopDialogActive = false;
             view.updateOverlayInteractionActive();
             if (closeAction)
@@ -1077,7 +1070,6 @@ Item {
                     KeyNavigation.right: noButton
                     Keys.onReturnPressed: clicked()
                     Keys.onEscapePressed: sessionStopDialog.close()
-                    onVisibleChanged: if (visible) view.grabInput(sessionStopDialog.standbyOnly ? noButton : sleepButton)
                     onClicked: {
                         sessionStopDialog.closeAction = 1;
                         sessionStopDialog.close();
@@ -1126,9 +1118,9 @@ Item {
                 closeAction = 0;
                 view.updateSeparateDialogGeometry(width, height);
                 requestActivate();
-                view.grabInput(standbyOnly ? separateNoButton : separateSleepButton);
+                Chiaki.window.grabInput(separateSessionStopWindow, standbyOnly ? separateNoButton : separateSleepButton);
             } else {
-                view.releaseInput();
+                Chiaki.window.releaseInput(separateSessionStopWindow);
                 if (closeAction)
                     Chiaki.stopSession(closeAction === 1);
             }
@@ -1217,12 +1209,12 @@ Item {
             standardButton(Dialog.Ok).enabled = Qt.binding(function() {
                 return pinField.acceptableInput;
             });
-            view.grabInput(pinField);
+            Chiaki.window.grabInput(sessionPinDialog, pinField);
             sessionPinDialogActive = true;
             view.updateOverlayInteractionActive();
         }
         onClosed: {
-            view.releaseInput();
+            Chiaki.window.releaseInput(sessionPinDialog);
             sessionPinDialogActive = false;
             view.updateOverlayInteractionActive();
         }
@@ -1261,9 +1253,9 @@ Item {
                 separatePinField.text = "";
                 view.updateSeparateDialogGeometry(width, height);
                 requestActivate();
-                view.grabInput(separatePinField);
+                Chiaki.window.grabInput(separateSessionPinWindow, separatePinField);
             } else {
-                view.releaseInput();
+                Chiaki.window.releaseInput(separateSessionPinWindow);
             }
             view.updateOverlayInteractionActive();
         }

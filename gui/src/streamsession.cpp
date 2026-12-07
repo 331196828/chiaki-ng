@@ -14,11 +14,13 @@
 
 #include <QKeyEvent>
 #include <QLineF>
+#include <QMetaEnum>
 #include <QMutexLocker>
 #include <QtMath>
 #include <atomic>
 
 #include <algorithm>
+#include <iterator>
 
 #include <cstring>
 
@@ -944,9 +946,18 @@ void StreamSession::CancelTouchpadPress()
 
 bool StreamSession::HandleTouchpadPointerEvent(QEvent *event, qreal width, qreal height, bool immediate)
 {
+	const auto log_decision = [event](const char *action, const char *reason) {
+		if constexpr (TouchpadDiagnosticsEnabled)
+			AppendTouchpadDiagnostic(QStringLiteral("touchpad event=%1 decision=%2 reason=%3")
+				.arg(QMetaEnum::fromType<QEvent::Type>().valueToKey(event->type()), action, reason));
+	};
 	if((width <= 0 || height <= 0) && (!immediate || long_press_id == -1))
+	{
+		log_decision("ignored", "empty_window");
 		return false;
+	}
 	bool begin = false, move = false, end = false;
+	const char *ignored_reason = "no_matching_contact";
 	QPointF position;
 	if(event->type() == QEvent::WindowDeactivate)
 		end = true;
@@ -963,6 +974,8 @@ bool StreamSession::HandleTouchpadPointerEvent(QEvent *event, qreal width, qreal
 			position = points.first().position();
 			begin = true;
 		}
+		else if(event->type() == QEvent::TouchBegin && long_press_id == -1)
+			ignored_reason = points.isEmpty() ? "no_touch_points" : "multiple_touch_points";
 		else if(long_press_id >= 0)
 		{
 			for(const auto &point : points)
@@ -979,7 +992,11 @@ bool StreamSession::HandleTouchpadPointerEvent(QEvent *event, qreal width, qreal
 	{
 		auto *mouse = static_cast<QMouseEvent *>(event);
 		// Qt synthesizes mouse events for touch; never count both streams.
-		if(mouse->source() != Qt::MouseEventNotSynthesized) return false;
+		if(mouse->source() != Qt::MouseEventNotSynthesized)
+		{
+			log_decision("ignored", "synthesized_mouse");
+			return false;
+		}
 		position = mouse->position();
 		const bool mouse_press = event->type() == QEvent::MouseButtonPress ||
 				(immediate && event->type() == QEvent::MouseButtonDblClick);
@@ -993,9 +1010,12 @@ bool StreamSession::HandleTouchpadPointerEvent(QEvent *event, qreal width, qreal
 			end = event->type() == QEvent::MouseButtonRelease && mouse->button() == Qt::LeftButton;
 			move = event->type() == QEvent::MouseMove;
 		}
+		if(mouse_press && !begin)
+			ignored_reason = mouse->button() != Qt::LeftButton ? "non_left_button" : "gesture_already_active";
 	}
 	if(begin)
 	{
+		log_decision("begin", immediate ? "immediate" : "long_press_timer");
 		long_press_origin = long_press_position = position;
 		long_press_width = width; long_press_height = height;
 		// Each gesture starts one touch, either here or from the long-press timer.
@@ -1008,8 +1028,13 @@ bool StreamSession::HandleTouchpadPointerEvent(QEvent *event, qreal width, qreal
 	{
 		long_press_position = position;
 		if(long_press_touch_id < 0 && QLineF(long_press_origin, position).length() > 20.0)
-			end = true;
-		else if(long_press_touch_id >= 0)
+		{
+			log_decision("end", "moved_before_long_press");
+			CancelTouchpadPress();
+			return true;
+		}
+		log_decision("move", long_press_touch_id >= 0 ? "active_touch" : "waiting_for_long_press");
+		if(long_press_touch_id >= 0)
 		{
 			const auto x = uint16_t(std::clamp(position.x() / long_press_width, 0.0, 1.0) * PS_TOUCHPAD_MAX_X);
 			const auto y = uint16_t(std::clamp(position.y() / long_press_height, 0.0, 1.0) * PS_TOUCHPAD_MAX_Y);
@@ -1018,7 +1043,17 @@ bool StreamSession::HandleTouchpadPointerEvent(QEvent *event, qreal width, qreal
 		}
 	}
 	if(end)
+	{
+		const char *reason = "released";
+		if(event->type() == QEvent::WindowDeactivate)
+			reason = "window_deactivated";
+		else if(event->type() == QEvent::TouchCancel)
+			reason = "touch_cancelled";
+		log_decision("end", reason);
 		CancelTouchpadPress();
+	}
+	if(!begin && !move && !end)
+		log_decision("ignored", ignored_reason);
 	return begin || move || end;
 }
 
@@ -1488,6 +1523,22 @@ void StreamSession::SendFeedbackState()
 		}
 		// Merge the isolated touchpad pointer state into the selected controller state.
 		chiaki_controller_state_or(&state, &state, &long_press_state);
+		if constexpr (TouchpadDiagnosticsEnabled)
+		{
+			const bool touch_active = std::any_of(std::begin(state.touches), std::end(state.touches),
+				[](const auto &touch) { return touch.id >= 0; });
+			const bool pointer_active = long_press_touch_id >= 0;
+			// Log the initial state and transitions, not every controller poll or drag update.
+			if(input_block != logged_bridge_input_block || touch_active != logged_bridge_touch_active
+					|| pointer_active != logged_bridge_pointer_active)
+			{
+				AppendTouchpadDiagnostic(QStringLiteral("bridge_feedback touch_active=%1 pointer_touch_active=%2 input_block=%3")
+					.arg(touch_active).arg(pointer_active).arg(input_block));
+				logged_bridge_input_block = input_block;
+				logged_bridge_touch_active = touch_active;
+				logged_bridge_pointer_active = pointer_active;
+			}
+		}
 		// With no selected device, send idle immediately (including on removal).
 		chiaki_session_set_controller_state(&session, &state);
 		return;
