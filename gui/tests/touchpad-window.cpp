@@ -81,6 +81,7 @@ public:
     void HandleTouchEvent(QTouchEvent *, qreal, qreal) {}
     void HandleDpadTouchEvent(ChiakiControllerState *) { assert(false); }
     void StartTouchpadPress();
+    void StopTouchpadPress();
     void CancelTouchpadPress();
     bool HandleTouchpadPointerEvent(QEvent *, qreal, qreal, bool);
     void SendFeedbackState();
@@ -125,8 +126,9 @@ class QmlMainWindow : public QWindow
 {
 public:
     struct Settings {
+        bool hide_cursor = true;
         bool GetFullscreenDoubleClickEnabled() const { return true; }
-        bool GetHideCursor() const { return false; }
+        bool GetHideCursor() const { return hide_cursor; }
     };
     Settings settings_storage;
     Settings *settings = &settings_storage;
@@ -141,6 +143,7 @@ public:
     void normalTime() { ++fullscreen_toggles; }
     void grabInput(QObject *owner, QQuickItem *focus_item);
     void releaseInput(QObject *owner);
+    void updateBridgeCursor(bool over_controls);
     bool event(QEvent *event) override;
 };
 
@@ -148,6 +151,14 @@ public:
 
 constexpr QPoint start(250, 250);
 constexpr QPoint moved(500, 250);
+
+void send_mouse(QWindow &window, QEvent::Type type, QPoint position, Qt::MouseEventSource source)
+{
+    const auto button = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
+    const auto buttons = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton;
+    QMouseEvent event(type, position, position, position, button, buttons, Qt::NoModifier, source);
+    QCoreApplication::sendEvent(&window, &event);
+}
 
 const uint8_t *history_event(StreamSession &session, size_t offset)
 {
@@ -284,19 +295,35 @@ int main(int argc, char **argv)
     qInfo("PASS bridge double-click starts a touch without a selected controller");
 
     auto *device = QTest::createTouchDevice();
+    const int before_touch_qml_events = window.quick_window->pointer_events;
     QTest::touchEvent(&window, device).press(0, start).commit();
     expect_touch(bridge, 479);
     auto &sender = bridge.session.stream_connection.feedback_sender;
     const auto sequence = sender.history_seq_num;
-    QMouseEvent duplicate(QEvent::MouseButtonPress, moved, moved, moved, Qt::LeftButton,
-                          Qt::LeftButton, Qt::NoModifier, Qt::MouseEventSynthesizedByQt);
-    QCoreApplication::sendEvent(&window, &duplicate);
+    send_mouse(window, QEvent::MouseButtonPress, start, Qt::MouseEventSynthesizedByQt);
+    send_mouse(window, QEvent::MouseMove, moved, Qt::MouseEventSynthesizedByQt);
     assert(sender.history_seq_num == sequence);
+    expect_touch(bridge, 479);
     QTest::touchEvent(&window, device).move(0, moved).commit();
     expect_touch(bridge, 959);
     QTest::touchEvent(&window, device).release(0, moved).commit();
     expect_released(bridge);
-    qInfo("PASS touch sequence reaches feedback and its synthesized mouse event is ignored");
+    const auto after_touch = sender.history_seq_num;
+    send_mouse(window, QEvent::MouseButtonRelease, moved, Qt::MouseEventSynthesizedByQt);
+    assert(sender.history_seq_num == after_touch);
+    assert(window.quick_window->pointer_events == before_touch_qml_events);
+    qInfo("PASS real touch and its synthesized press, drag and release produce one gesture");
+
+    QTest::touchEvent(&window, device).press(0, start).commit();
+    expect_touch(bridge, 479);
+    QTest::touchEvent(&window, device).release(0, start).commit();
+    expect_released(bridge);
+    const auto before_delayed_click = sender.history_seq_num;
+    send_mouse(window, QEvent::MouseButtonPress, start, Qt::MouseEventSynthesizedBySystem);
+    send_mouse(window, QEvent::MouseButtonRelease, start, Qt::MouseEventSynthesizedBySystem);
+    assert(sender.history_seq_num == before_delayed_click);
+    assert(window.quick_window->pointer_events == before_touch_qml_events);
+    qInfo("PASS a synthesized click delivered after TouchEnd does not repeat the tap");
 
     QTest::touchEvent(&window, device).press(0, start).commit();
     QTouchEvent cancel(QEvent::TouchCancel, device);
@@ -331,12 +358,16 @@ int main(int argc, char **argv)
     QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, start);
     qInfo("PASS duplicate acquisitions, owner destruction and stale releases preserve the remaining grab");
 
-    QMouseEvent synthesized_only(QEvent::MouseButtonPress, start, start, start, Qt::LeftButton,
-                                 Qt::LeftButton, Qt::NoModifier, Qt::MouseEventSynthesizedBySystem);
-    const auto before_synthesized = sender.history_seq_num;
-    QCoreApplication::sendEvent(&window, &synthesized_only);
-    assert(sender.history_seq_num == before_synthesized);
-    expect_released(bridge);
+    for (auto source : {Qt::MouseEventSynthesizedBySystem, Qt::MouseEventSynthesizedByQt}) {
+        const auto before_synthesized = sender.history_seq_num;
+        send_mouse(window, QEvent::MouseButtonPress, start, source);
+        expect_touch(bridge, 479);
+        assert(!bridge.long_press_timer.isActive());
+        assert(sender.history_seq_num > before_synthesized);
+        send_mouse(window, QEvent::MouseButtonRelease, start, source);
+        expect_released(bridge);
+    }
+    qInfo("PASS system- and Qt-synthesized mouse taps start an immediate bridge touch");
 
     QQmlEngine engine;
     QQmlComponent fixture(&engine);
@@ -373,12 +404,34 @@ Item {
     QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, moved);
     assert(sender.history_seq_num == before_panel);
     assert(window.quick_window->pointer_events == qml_events + 2);
-    qInfo("PASS panel press reaches QML without creating a PS5 touch");
+    send_mouse(window, QEvent::MouseButtonPress, moved, Qt::MouseEventSynthesizedBySystem);
+    send_mouse(window, QEvent::MouseButtonRelease, moved, Qt::MouseEventSynthesizedBySystem);
+    assert(sender.history_seq_num == before_panel);
+    assert(window.quick_window->pointer_events == qml_events + 4);
+    qInfo("PASS native and synthesized panel presses reach QML without creating a PS5 touch");
+
+    assert(window.cursor().shape() == Qt::ArrowCursor);
+    QTest::mouseMove(&window, start);
+    assert(!window.has_video && window.cursor().shape() == Qt::BlankCursor);
+    window.grabInput(&grab_owner, nullptr);
+    assert(window.cursor().shape() == Qt::ArrowCursor);
+    QTest::mouseMove(&window, start + QPoint(1, 0));
+    assert(window.cursor().shape() == Qt::ArrowCursor);
+    window.releaseInput(&grab_owner);
+    assert(window.cursor().shape() == Qt::BlankCursor);
+    window.settings_storage.hide_cursor = false;
+    QTest::mouseMove(&window, start);
+    assert(window.cursor().shape() == Qt::ArrowCursor);
+    qInfo("PASS bridge cursor follows the panel, input grabs and the hide-cursor setting without video");
 
     check_overlay_grabs(window, engine);
 
     StreamSession regular(false);
     window.session = &regular;
+    send_mouse(window, QEvent::MouseButtonPress, start, Qt::MouseEventSynthesizedBySystem);
+    expect_released(regular);
+    send_mouse(window, QEvent::MouseButtonRelease, start, Qt::MouseEventSynthesizedBySystem);
+    assert(regular.legacy_mouse_events == 0);
     QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, start);
     expect_released(regular);
     QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, start);
@@ -395,7 +448,11 @@ Item {
     const auto entries = trace.readAll();
     assert(entries.startsWith("earlier run\n"));
     assert(entries.contains("pointer event=MouseButtonPress pos=250,250 source=1 inside_window=1 bridge_controls=0"
-                            " grab_input=0 bridge_session=1 touchpad_handled=0 route=session_handler"));
+                            " grab_input=0 bridge_session=1 touchpad_handled=1 route=session_handler"
+                            " accepted=1 event_handled=1 input=synthesized_mouse cursor=BlankCursor"));
+    assert(entries.contains("input=real_touch cursor=BlankCursor"));
+    assert(entries.contains("input=native_pointer cursor=ArrowCursor"));
+    assert(entries.contains("touchpad event=MouseButtonPress decision=suppressed reason=duplicate_touch_mouse"));
     assert(entries.contains("touchpad event=MouseButtonPress decision=ignored reason=synthesized_mouse"));
     assert(entries.contains("touchpad_handled=0 route=bridge_controls"));
     assert(entries.contains("touchpad_handled=0 route=input_grabbed"));

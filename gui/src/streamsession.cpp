@@ -933,6 +933,14 @@ void StreamSession::StartTouchpadPress()
 
 void StreamSession::CancelTouchpadPress()
 {
+	bridge_touch_active = false;
+	bridge_duplicate_mouse_down = false;
+	bridge_touch_release_timer.invalidate();
+	StopTouchpadPress();
+}
+
+void StreamSession::StopTouchpadPress()
+{
 	long_press_timer.stop();
 	long_press_id = -1;
 	if(long_press_touch_id >= 0)
@@ -946,6 +954,7 @@ void StreamSession::CancelTouchpadPress()
 
 bool StreamSession::HandleTouchpadPointerEvent(QEvent *event, qreal width, qreal height, bool immediate)
 {
+	const auto type = event->type();
 	const auto log_decision = [event](const char *action, const char *reason) {
 		if constexpr (TouchpadDiagnosticsEnabled)
 			AppendTouchpadDiagnostic(QStringLiteral("touchpad event=%1 decision=%2 reason=%3")
@@ -956,25 +965,30 @@ bool StreamSession::HandleTouchpadPointerEvent(QEvent *event, qreal width, qreal
 		log_decision("ignored", "empty_window");
 		return false;
 	}
-	bool begin = false, move = false, end = false;
+	bool begin = false, move = false, end = false, owned_touch = false;
 	const char *ignored_reason = "no_matching_contact";
 	QPointF position;
-	if(event->type() == QEvent::WindowDeactivate)
+	if(type == QEvent::WindowDeactivate)
 		end = true;
-	else if(event->type() == QEvent::TouchCancel)
-		end = !immediate || long_press_id >= 0;
-	else if(event->type() == QEvent::TouchBegin || event->type() == QEvent::TouchUpdate || event->type() == QEvent::TouchEnd)
+	else if(type == QEvent::TouchCancel)
+	{
+		end = !immediate || bridge_touch_active;
+		bridge_touch_active = false;
+	}
+	else if(type == QEvent::TouchBegin || type == QEvent::TouchUpdate || type == QEvent::TouchEnd)
 	{
 		auto *touch = static_cast<QTouchEvent *>(event);
 		const auto &points = touch->points();
-		if(event->type() == QEvent::TouchBegin && long_press_id == -1 &&
+		if(type == QEvent::TouchBegin && long_press_id == -1 &&
 				(immediate ? !points.isEmpty() : points.size() == 1))
 		{
 			long_press_id = points.first().id();
 			position = points.first().position();
 			begin = true;
+			bridge_touch_active = immediate;
+			bridge_touch_release_timer.invalidate();
 		}
-		else if(event->type() == QEvent::TouchBegin && long_press_id == -1)
+		else if(type == QEvent::TouchBegin && long_press_id == -1)
 			ignored_reason = points.isEmpty() ? "no_touch_points" : "multiple_touch_points";
 		else if(long_press_id >= 0)
 		{
@@ -985,33 +999,64 @@ bool StreamSession::HandleTouchpadPointerEvent(QEvent *event, qreal width, qreal
 					end |= point.state() == QEventPoint::State::Released;
 					move = !end;
 				}
-			if(event->type() == QEvent::TouchEnd) end = true;
+			if(type == QEvent::TouchEnd) end = true;
+		}
+		owned_touch = bridge_touch_active;
+		if(type == QEvent::TouchEnd && owned_touch)
+		{
+			bridge_touch_active = false;
+			if(!bridge_duplicate_mouse_down && !points.isEmpty())
+			{
+				bridge_touch_release_position = points.first().position();
+				bridge_touch_release_timer.start();
+			}
 		}
 	}
 	else
 	{
 		auto *mouse = static_cast<QMouseEvent *>(event);
-		// Qt synthesizes mouse events for touch; never count both streams.
+		const bool mouse_press = type == QEvent::MouseButtonPress ||
+				(immediate && type == QEvent::MouseButtonDblClick);
+		const bool left_button = mouse->button() == Qt::LeftButton;
+		const bool mouse_release = type == QEvent::MouseButtonRelease && left_button;
 		if(mouse->source() != Qt::MouseEventNotSynthesized)
 		{
-			log_decision("ignored", "synthesized_mouse");
-			return false;
+			if(!immediate)
+			{
+				log_decision("ignored", "synthesized_mouse");
+				return false;
+			}
+			// Also match a compatibility click delivered just after the touch has ended.
+			if(mouse_press && left_button)
+			{
+				const bool just_released_here = bridge_touch_release_timer.isValid() &&
+						!bridge_touch_release_timer.hasExpired(100) &&
+						QLineF(bridge_touch_release_position, mouse->position()).length() <= 8.0;
+				bridge_duplicate_mouse_down = bridge_touch_active || just_released_here;
+				bridge_touch_release_timer.invalidate();
+			}
+			if((bridge_touch_active || bridge_duplicate_mouse_down) &&
+					(left_button || mouse->buttons().testFlag(Qt::LeftButton)))
+			{
+				if(mouse_release)
+					bridge_duplicate_mouse_down = false;
+				log_decision("suppressed", "duplicate_touch_mouse");
+				return true;
+			}
 		}
 		position = mouse->position();
-		const bool mouse_press = event->type() == QEvent::MouseButtonPress ||
-				(immediate && event->type() == QEvent::MouseButtonDblClick);
-		if(mouse_press && mouse->button() == Qt::LeftButton && long_press_id == -1)
+		if(mouse_press && left_button && long_press_id == -1 && !bridge_touch_active)
 		{
 			long_press_id = -2;
 			begin = true;
 		}
 		else if(long_press_id == -2)
 		{
-			end = event->type() == QEvent::MouseButtonRelease && mouse->button() == Qt::LeftButton;
-			move = event->type() == QEvent::MouseMove;
+			end = mouse_release;
+			move = type == QEvent::MouseMove;
 		}
 		if(mouse_press && !begin)
-			ignored_reason = mouse->button() != Qt::LeftButton ? "non_left_button" : "gesture_already_active";
+			ignored_reason = left_button ? "gesture_already_active" : "non_left_button";
 	}
 	if(begin)
 	{
@@ -1045,16 +1090,19 @@ bool StreamSession::HandleTouchpadPointerEvent(QEvent *event, qreal width, qreal
 	if(end)
 	{
 		const char *reason = "released";
-		if(event->type() == QEvent::WindowDeactivate)
+		if(type == QEvent::WindowDeactivate)
 			reason = "window_deactivated";
-		else if(event->type() == QEvent::TouchCancel)
+		else if(type == QEvent::TouchCancel)
 			reason = "touch_cancelled";
 		log_decision("end", reason);
-		CancelTouchpadPress();
+		if(type == QEvent::WindowDeactivate)
+			CancelTouchpadPress();
+		else
+			StopTouchpadPress();
 	}
 	if(!begin && !move && !end)
-		log_decision("ignored", ignored_reason);
-	return begin || move || end;
+		log_decision(owned_touch ? "consumed" : "ignored", ignored_reason);
+	return begin || move || end || owned_touch;
 }
 
 void StreamSession::HandleMousePressEvent(QMouseEvent *event)

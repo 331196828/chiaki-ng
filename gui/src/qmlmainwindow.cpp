@@ -2772,6 +2772,14 @@ void QmlMainWindow::grabInput(QObject *owner, QQuickItem *focus_item)
         focus_item->forceActiveFocus(Qt::TabFocusReason);
 }
 
+void QmlMainWindow::updateBridgeCursor(bool over_controls)
+{
+    const auto shape = !over_controls && input_grabs.isEmpty() && settings->GetHideCursor()
+        ? Qt::BlankCursor : Qt::ArrowCursor;
+    if (cursor().shape() != shape)
+        setCursor(shape);
+}
+
 void QmlMainWindow::releaseInput(QObject *owner)
 {
     auto grab = std::find_if(input_grabs.begin(), input_grabs.end(),
@@ -2785,7 +2793,9 @@ void QmlMainWindow::releaseInput(QObject *owner)
         next->restore_focus = restore_focus;
     else if (restore_focus && restore_focus->isVisible())
         restore_focus->forceActiveFocus(Qt::TabFocusReason);
-    if (input_grabs.isEmpty() && has_video && settings->GetHideCursor())
+    if (session && session->IsVeyraBridge())
+        updateBridgeCursor(false);
+    else if (input_grabs.isEmpty() && has_video && settings->GetHideCursor())
         setCursor(Qt::BlankCursor);
     if (session)
         session->BlockInput(!input_grabs.isEmpty());
@@ -4856,9 +4866,10 @@ void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
         AppendTouchpadDiagnostic(QStringLiteral("startup bridge_setting=%1 grab_input=%2")
             .arg(settings->GetVeyraBridgeEnabled()).arg(input_grabs.size()));
         const auto log_window_state = [this] {
-            AppendTouchpadDiagnostic(QStringLiteral("window_state visibility=%1 active=%2 grab_input=%3")
+            AppendTouchpadDiagnostic(QStringLiteral("window_state visibility=%1 active=%2 grab_input=%3 cursor=%4")
                 .arg(QMetaEnum::fromType<QWindow::Visibility>().valueToKey(visibility()))
-                .arg(isActive()).arg(input_grabs.size()));
+                .arg(isActive()).arg(input_grabs.size())
+                .arg(QMetaEnum::fromType<Qt::CursorShape>().valueToKey(cursor().shape())));
         };
         connect(this, &QWindow::visibilityChanged, this, log_window_state);
         connect(this, &QWindow::activeChanged, this, log_window_state);
@@ -5193,11 +5204,6 @@ renderer_backend_ready:
         session = s;
         stream_session_active.storeRelease(s ? 1 : 0);
         startup_video_visible_generation.fetchAndAddRelaxed(1);
-        if constexpr (TouchpadDiagnosticsEnabled) {
-            AppendTouchpadDiagnostic(QStringLiteral("session_%1 is_veyra_bridge=%2 bridge_setting=%3 grab_input=%4")
-                .arg(s ? "start" : "end", s ? (s->IsVeyraBridge() ? "1" : "0") : "n/a")
-                .arg(this->settings->GetVeyraBridgeEnabled()).arg(input_grabs.size()));
-        }
         if (session)
             session->BlockInput(!input_grabs.isEmpty());
         // Only drain at session end (teardown): prevents frame_mix use-after-free.
@@ -5279,6 +5285,16 @@ renderer_backend_ready:
                 emit hasVideoChanged();
             }
             startup_video_visible_pending.storeRelease(0);
+        }
+        if (s && s->IsVeyraBridge())
+            updateBridgeCursor(false);
+        else if (!has_video && cursor().shape() == Qt::BlankCursor)
+            setCursor(Qt::ArrowCursor);
+        if constexpr (TouchpadDiagnosticsEnabled) {
+            AppendTouchpadDiagnostic(QStringLiteral("session_%1 is_veyra_bridge=%2 bridge_setting=%3 grab_input=%4 cursor=%5")
+                .arg(s ? "start" : "end", s ? (s->IsVeyraBridge() ? "1" : "0") : "n/a")
+                .arg(this->settings->GetVeyraBridgeEnabled()).arg(input_grabs.size())
+                .arg(QMetaEnum::fromType<Qt::CursorShape>().valueToKey(cursor().shape())));
         }
         if(session && exit_app_on_stream_exit)
         {
@@ -7737,9 +7753,9 @@ bool QmlMainWindow::nvidiaCard() const
 bool QmlMainWindow::event(QEvent *event)
 {
     const auto type = event->type();
-    const auto grab_input = input_grabs.size();
+    const auto grab_count = input_grabs.size();
     const bool bridge_session = session && session->IsVeyraBridge();
-    const bool forward_to_session = session && !bridge_session && !grab_input;
+    const bool forward_to_session = session && !bridge_session && !grab_count;
     const bool bridge_double_click = bridge_session && type == QEvent::MouseButtonDblClick;
     const bool pointer_press = type == QEvent::MouseButtonPress || bridge_double_click || type == QEvent::TouchBegin;
     const bool mouse_event = type == QEvent::MouseMove || type == QEvent::MouseButtonPress ||
@@ -7748,11 +7764,12 @@ bool QmlMainWindow::event(QEvent *event)
         type == QEvent::TouchEnd || type == QEvent::TouchCancel;
     const bool log_pointer = TouchpadDiagnosticsEnabled && (event->isPointerEvent() || touch_event);
     const bool gate_press = bridge_session && pointer_press;
+    const bool update_bridge_cursor = bridge_session && mouse_event;
     QPointF position;
     bool has_position = false;
     bool hit_bridge_controls = false;
     bool inside_window = false;
-    if ((gate_press || log_pointer) && event->isPointerEvent()) {
+    if ((gate_press || log_pointer || update_bridge_cursor) && event->isPointerEvent()) {
         const auto *pointer = static_cast<const QPointerEvent *>(event);
         if (pointer->pointCount() > 0) {
             position = pointer->points().first().position();
@@ -7772,7 +7789,7 @@ bool QmlMainWindow::event(QEvent *event)
     bool touchpad_handled = false;
     if (!session)
         touchpad_route = "no_session";
-    else if (grab_input && type != QEvent::WindowDeactivate)
+    else if (grab_count && type != QEvent::WindowDeactivate)
         touchpad_route = "input_grabbed";
     else if (bridge_control_press)
         touchpad_route = "bridge_controls";
@@ -7783,25 +7800,34 @@ bool QmlMainWindow::event(QEvent *event)
         touchpad_handled = session->HandleTouchpadPointerEvent(event, width(), height(), bridge_session);
     else
         touchpad_route = "event_not_used";
+    if (update_bridge_cursor)
+        updateBridgeCursor(hit_bridge_controls && !touchpad_handled);
     const auto pointer_result = [&](bool handled) {
         if (!log_pointer)
             return handled;
         const bool has_mouse_source = mouse_event || (type >= QEvent::NonClientAreaMouseMove &&
             type <= QEvent::NonClientAreaMouseButtonDblClick);
-        const QString source = has_mouse_source ? QString::number(static_cast<QMouseEvent *>(event)->source()) : QStringLiteral("n/a");
+        const auto mouse_source = has_mouse_source ? static_cast<QMouseEvent *>(event)->source() : Qt::MouseEventNotSynthesized;
+        const QString source = has_mouse_source ? QString::number(mouse_source) : QStringLiteral("n/a");
+        const char *input = "other_pointer";
+        if (touch_event)
+            input = "real_touch";
+        else if (has_mouse_source)
+            input = mouse_source == Qt::MouseEventNotSynthesized ? "native_pointer" : "synthesized_mouse";
         const QString pos = has_position ? QStringLiteral("%1,%2").arg(position.x()).arg(position.y()) : QStringLiteral("n/a");
         AppendTouchpadDiagnostic(QStringLiteral("pointer event=%1 pos=%2 source=%3 inside_window=%4 bridge_controls=%5"
-            " grab_input=%6 bridge_session=%7 touchpad_handled=%8 route=%9 accepted=%10 event_handled=%11")
+            " grab_input=%6 bridge_session=%7 touchpad_handled=%8 route=%9 accepted=%10 event_handled=%11 input=%12 cursor=%13")
             .arg(QMetaEnum::fromType<QEvent::Type>().valueToKey(type), pos, source)
             .arg(has_position ? (inside_window ? "1" : "0") : "n/a")
             .arg(has_position ? (hit_bridge_controls ? "1" : "0") : "n/a")
-            .arg(grab_input).arg(bridge_session).arg(touchpad_handled).arg(touchpad_route)
-            .arg(event->isAccepted()).arg(handled));
+            .arg(grab_count).arg(bridge_session).arg(touchpad_handled).arg(touchpad_route)
+            .arg(event->isAccepted()).arg(handled).arg(input)
+            .arg(QMetaEnum::fromType<Qt::CursorShape>().valueToKey(cursor().shape())));
         return handled;
     };
     if (session && pointer_press)
         qCDebug(chiakiGui) << "Touchpad press" << type << "bridge" << bridge_session
-                           << "input grabs" << grab_input << "bridge controls" << bridge_control_press
+                           << "input grabs" << grab_count << "bridge controls" << bridge_control_press
                            << "inside window" << pointer_in_window << "handled" << touchpad_handled;
     if (bridge_session && touchpad_handled && type != QEvent::WindowDeactivate) {
         // Keep a claimed gesture out of QML and accept TouchBegin for subsequent updates.

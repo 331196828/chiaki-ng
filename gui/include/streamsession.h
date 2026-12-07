@@ -235,6 +235,10 @@ class StreamSession : public QObject
 		qreal long_press_width = 1, long_press_height = 1;
 		int long_press_id = -1;
 		int8_t long_press_touch_id = -1;
+		bool bridge_touch_active = false;
+		bool bridge_duplicate_mouse_down = false;
+		QElapsedTimer bridge_touch_release_timer;
+		QPointF bridge_touch_release_position;
 		QMap<int, uint8_t> touch_tracker;
 		int8_t mouse_touch_id;
 		ChiakiControllerState dpad_touch_state;
@@ -346,6 +350,7 @@ class StreamSession : public QObject
 		void QueueRumbleHaptics(uint16_t strength);
 		void ConnectRumbleHaptics();
 		void StartTouchpadPress();
+		void StopTouchpadPress();
 
 	public:
 		explicit StreamSession(const StreamSessionConnectInfo &connect_info, QObject *parent = nullptr);
