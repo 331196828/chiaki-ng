@@ -38,4 +38,11 @@ class SessionLog
 QString GetLogBaseDir();
 QString CreateLogFilename();
 
+#ifdef Q_OS_WIN
+inline constexpr bool TouchpadDiagnosticsEnabled = true;
+#else
+inline constexpr bool TouchpadDiagnosticsEnabled = false;
+#endif
+void AppendTouchpadDiagnostic(const QString &message);
+
 #endif //CHIAKI_SESSIONLOG_H

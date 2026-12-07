@@ -130,6 +130,7 @@ static ControllerManager *instance = nullptr;
 
 #define UPDATE_INTERVAL_MS 4
 #define MOVE_CHECK_MS 1000
+#define CONTROLLER_OPEN_RETRY_MS 1000
 
 ControllerManager *ControllerManager::GetInstance()
 {
@@ -152,6 +153,11 @@ ControllerManager::ControllerManager(QObject *parent)
 #endif
 	if(SDL_Init(SDL_INIT_GAMECONTROLLER) < 0)
 		return;
+
+	controller_open_retry_timer.setSingleShot(true);
+	connect(&controller_open_retry_timer, &QTimer::timeout, this, [this] {
+		UpdateAvailableControllers(true);
+	});
 
 	auto timer = new QTimer(this);
 	connect(timer, &QTimer::timeout, this, &ControllerManager::HandleEvents);
@@ -198,7 +204,7 @@ void ControllerManager::SetButtonsByPos()
 #endif
 }
 
-void ControllerManager::UpdateAvailableControllers()
+void ControllerManager::UpdateAvailableControllers(bool retry_open)
 {
 #ifdef CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER
 	QSet<SDL_JoystickID> current_controllers;
@@ -208,7 +214,7 @@ void ControllerManager::UpdateAvailableControllers()
 			continue;
 
 		// We'll try to identify pads with Motion Control
-		SDL_JoystickGUID guid = SDL_JoystickGetGUID(SDL_JoystickOpen(i));
+		SDL_JoystickGUID guid = SDL_JoystickGetDeviceGUID(i);
 		char guid_str[256];
 		SDL_JoystickGetGUIDString(guid, guid_str, sizeof(guid_str));
 
@@ -224,7 +230,9 @@ void ControllerManager::UpdateAvailableControllers()
 			}
 		}
 
-		current_controllers.insert(SDL_JoystickGetDeviceInstanceID(i));
+		const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(i);
+		if(id >= 0)
+			current_controllers.insert(id);
 	}
 
 	if(current_controllers != available_controllers)
@@ -232,6 +240,10 @@ void ControllerManager::UpdateAvailableControllers()
 		available_controllers = std::move(current_controllers);
 		emit AvailableControllersUpdated();
 	}
+	else if(retry_open && !available_controllers.isEmpty())
+		emit AvailableControllersUpdated();
+#else
+	Q_UNUSED(retry_open);
 #endif
 }
 
@@ -250,6 +262,8 @@ void ControllerManager::HandleEvents()
 		{
 			case SDL_JOYDEVICEADDED:
 			case SDL_JOYDEVICEREMOVED:
+			case SDL_CONTROLLERDEVICEADDED:
+			case SDL_CONTROLLERDEVICEREMOVED:
 				UpdateAvailableControllers();
 				break;
 			case SDL_AUDIODEVICEADDED:
@@ -352,6 +366,16 @@ Controller *ControllerManager::OpenController(int device_id)
 	if(!controller)
 	{
 		controller = new Controller(device_id, this);
+		if(!controller->IsConnected())
+		{
+			delete controller;
+#ifdef CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER
+			// SDL may enumerate a hot-plugged device before its controller handle can be opened.
+			if(!controller_open_retry_timer.isActive())
+				controller_open_retry_timer.start(CONTROLLER_OPEN_RETRY_MS);
+#endif
+			return nullptr;
+		}
 		open_controllers[device_id] = controller;
 	}
 	controller->Ref();
@@ -382,6 +406,8 @@ Controller::Controller(int device_id, ControllerManager *manager)
 		if(SDL_JoystickGetDeviceInstanceID(i) == device_id)
 		{
 			controller = SDL_GameControllerOpen(i);
+			if(!controller)
+				break;
 #if SDL_VERSION_ATLEAST(2, 0, 14)
 			if(SDL_GameControllerHasSensor(controller, SDL_SENSOR_ACCEL))
 				SDL_GameControllerSetSensorEnabled(controller, SDL_SENSOR_ACCEL, SDL_TRUE);

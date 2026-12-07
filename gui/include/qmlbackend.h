@@ -184,6 +184,7 @@ public:
 
     Q_INVOKABLE void deleteHost(int index);
     Q_INVOKABLE void wakeUpHost(int index, QString nickname = QString());
+    Q_INVOKABLE void standbyHost(const QString &mac);
     Q_INVOKABLE void addManualHost(int index, const QString &address);
     Q_INVOKABLE void hideHost(const QString &mac_string, const QString &host_nickname);
     Q_INVOKABLE void unhideHost(const QString &mac_string);
@@ -253,6 +254,8 @@ signals:
     void psnLoginAccountIdError(const QString &error);
 
 private:
+    class StandbySession;
+
     struct DisplayServer {
         bool valid = false;
 
@@ -289,6 +292,7 @@ private:
     QmlSettings *settings_qml = {};
     QmlMainWindow *window = {};
     StreamSession *session = {};
+    StandbySession *standby_session = {};
     QThread *frame_thread = {};
     QTimer *psn_reconnect_timer = {};
     QTimer *psn_auto_connect_timer = {};

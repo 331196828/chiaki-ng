@@ -10,10 +10,14 @@ Rectangle {
     property bool cancelling: false
     property bool textVisible: true
     property bool registOnly: false
-    property list<Item> restoreFocusItems
     color: "black"
 
     StackView.onActivated: infoLabel.visible = false
+    StackView.onDeactivating: {
+        sessionPinDialog.close();
+        Chiaki.window.releaseInput(sessionPinDialog);
+        Chiaki.window.releaseInput(errorTitleLabel);
+    }
 
     function stop() {
         if (!allowClose)
@@ -22,20 +26,6 @@ Rectangle {
         cancelling = true;
         infoLabel.text = qsTr("Cancelling connection with console over PSN ...");
         Chiaki.psnCancel(false);
-    }
-
-    function grabInput(item) {
-        Chiaki.window.grabInput();
-        restoreFocusItems.push(Window.window.activeFocusItem);
-        if (item)
-            item.forceActiveFocus(Qt.TabFocusReason);
-    }
-
-    function releaseInput() {
-        Chiaki.window.releaseInput();
-        let item = restoreFocusItems.pop();
-        if (item && item.visible)
-            item.forceActiveFocus(Qt.TabFocusReason);
     }
 
     Keys.onEscapePressed: view.stop()
@@ -103,8 +93,9 @@ Rectangle {
                 if (visible) {
                     textVisible = false
                     view.allowClose = false
-                    view.grabInput(errorTitleLabel)
-                }
+                    Chiaki.window.grabInput(errorTitleLabel, errorTitleLabel)
+                } else
+                    Chiaki.window.releaseInput(errorTitleLabel)
             }
             Keys.onReturnPressed: root.showMainView()
             Keys.onEscapePressed: root.showMainView()
@@ -151,11 +142,11 @@ Rectangle {
                 return pinField.acceptableInput;
             });
             textVisible = false
-            view.grabInput(pinField);
+            Chiaki.window.grabInput(sessionPinDialog, pinField);
         }
         onClosed: {
             textVisible = true
-            view.releaseInput()
+            Chiaki.window.releaseInput(sessionPinDialog)
         }
         onAccepted: Chiaki.enterPin(pinField.text)
         onRejected: Chiaki.stopSession(false)

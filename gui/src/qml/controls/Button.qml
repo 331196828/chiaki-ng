@@ -8,6 +8,8 @@ Button {
     property bool sendOutput: false
 
     Material.background: visualFocus ? Material.accent : undefined
+    scale: pressed && !visualFocus ? 0.98 : 1.0
+    Behavior on scale { NumberAnimation { duration: 100; easing.type: Easing.OutCubic } }
 
     Component.onDestruction: {
         if (visualFocus) {

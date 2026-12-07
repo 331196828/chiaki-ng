@@ -34,6 +34,10 @@
 #include <QTimer>
 #include <QSystemTrayIcon>
 #include <QMenu>
+#include <QDeadlineTimer>
+#include <QQueue>
+#include <QWaitCondition>
+#include <algorithm>
 
 extern "C" {
 #include <chiaki/time.h>
@@ -221,6 +225,151 @@ static bool frame_can_use_direct_render(const AVFrame *frame, bool use_opengl_re
 #define WAKEUP_WAIT_SECONDS 25
 // A wakeup is one UDP packet, so it is resent this often while a session waits for the console to wake
 #define WAKEUP_RESEND_MS 1000
+
+class QmlBackend::StandbySession : public QThread
+{
+public:
+    StandbySession(const QString &address, const RegisteredHost &host, QObject *parent)
+        : QThread(parent), address(address.toUtf8()), regist_key(host.GetRPRegistKey()),
+          morning(host.GetRPKey()), login_pin(host.GetConsolePin().toUtf8())
+    {
+    }
+
+    ~StandbySession() override
+    {
+        {
+            QMutexLocker lock(&event_mutex);
+            canceled = true;
+            event_ready.wakeOne();
+        }
+        wait();
+    }
+
+    QString failure;
+
+protected:
+    void run() override
+    {
+        ChiakiConnectInfo info = {};
+        info.ps5 = true;
+        info.host = address.constData();
+        memcpy(info.regist_key, regist_key.constData(), sizeof(info.regist_key));
+        memcpy(info.morning, morning.constData(), sizeof(info.morning));
+        info.audio_video_disabled = CHIAKI_AUDIO_VIDEO_DISABLED;
+        info.video_profile_auto_downgrade = true;
+
+        ChiakiLog log;
+        chiaki_log_init(&log, CHIAKI_LOG_WARNING | CHIAKI_LOG_ERROR, nullptr, nullptr);
+        ChiakiSession session;
+        auto err = chiaki_session_init(&session, &info, &log);
+        if (err != CHIAKI_ERR_SUCCESS) {
+            failure = connectionFailure(chiaki_error_string(err));
+            return;
+        }
+
+        ChiakiCtrlDisplaySink display_sink = { nullptr, [](void *, bool) {} };
+        chiaki_session_ctrl_set_display_sink(&session, &display_sink);
+        chiaki_session_set_event_cb(&session, &StandbySession::receiveEvent, this);
+        err = chiaki_session_start(&session);
+        if (err == CHIAKI_ERR_SUCCESS) {
+            failure = waitForRestMode(session);
+            // Interrupt any outstanding network wait before acquiring the session mutex.
+            chiaki_stop_pipe_stop(&session.stop_pipe);
+            chiaki_session_stop(&session);
+            chiaki_session_join(&session);
+        } else {
+            failure = connectionFailure(chiaki_error_string(err));
+        }
+        chiaki_session_fini(&session);
+    }
+
+private:
+    static QString connectionFailure(const char *detail)
+    {
+        return QmlBackend::tr("Could not connect to the console.\n%1").arg(QString::fromUtf8(detail));
+    }
+
+    static QString sendFailure(const char *detail)
+    {
+        return QmlBackend::tr("Could not send the rest mode request.\n%1").arg(QString::fromUtf8(detail));
+    }
+
+    static void receiveEvent(ChiakiEvent *event, void *user)
+    {
+        switch (event->type) {
+        case CHIAKI_EVENT_CONNECTED:
+        case CHIAKI_EVENT_LOGIN_PIN_REQUEST:
+        case CHIAKI_EVENT_REST_MODE_SENT:
+        case CHIAKI_EVENT_QUIT: {
+            auto *self = static_cast<StandbySession *>(user);
+            QMutexLocker lock(&self->event_mutex);
+            self->events.enqueue(*event);
+            self->event_ready.wakeOne();
+            break;
+        }
+        default:
+            break;
+        }
+    }
+
+    QString waitForRestMode(ChiakiSession &session)
+    {
+        const QDeadlineTimer deadline(30000, Qt::PreciseTimer);
+        bool request_queued = false;
+        while (true) {
+            ChiakiEvent event;
+            {
+                QMutexLocker lock(&event_mutex);
+                while (!canceled && events.isEmpty() && !deadline.hasExpired())
+                    event_ready.wait(&event_mutex, deadline);
+                if (canceled)
+                    return {};
+                if (deadline.hasExpired())
+                    return QmlBackend::tr("Timed out while putting the console into rest mode.");
+                event = events.dequeue();
+            }
+
+            switch (event.type) {
+            case CHIAKI_EVENT_CONNECTED: {
+                const auto err = chiaki_session_goto_bed(&session);
+                if (err != CHIAKI_ERR_SUCCESS)
+                    return sendFailure(chiaki_error_string(err));
+                request_queued = true;
+                break;
+            }
+            case CHIAKI_EVENT_LOGIN_PIN_REQUEST: {
+                if (login_pin.isEmpty() || event.login_pin_request.pin_incorrect)
+                    return QmlBackend::tr("The console requires a valid login PIN. Update the console PIN and try again.");
+                const auto err = chiaki_session_set_login_pin(&session,
+                    reinterpret_cast<const uint8_t *>(login_pin.constData()), login_pin.size());
+                if (err != CHIAKI_ERR_SUCCESS)
+                    return connectionFailure(chiaki_error_string(err));
+                break;
+            }
+            case CHIAKI_EVENT_REST_MODE_SENT:
+                if (event.rest_mode_send_error != CHIAKI_ERR_SUCCESS)
+                    return sendFailure(chiaki_error_string(event.rest_mode_send_error));
+                return {};
+            case CHIAKI_EVENT_QUIT: {
+                const char *reason = event.quit.reason_str ? event.quit.reason_str : chiaki_quit_reason_string(event.quit.reason);
+                return request_queued ? sendFailure(reason) : connectionFailure(reason);
+            }
+            default:
+                break;
+            }
+        }
+    }
+
+    QByteArray address;
+    QByteArray regist_key;
+    QByteArray morning;
+    QByteArray login_pin;
+    QMutex event_mutex;
+    QWaitCondition event_ready;
+    QQueue<ChiakiEvent> events;
+    bool canceled = false;
+};
+
 static QMutex chiaki_log_mutex;
 static ChiakiLog *chiaki_log_ctx = nullptr;
 static QtMessageHandler qt_msg_handler = nullptr;
@@ -339,8 +488,10 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
     setDiscoveryEnabled(true);
     connect(ControllerManager::GetInstance(), &ControllerManager::AvailableControllersUpdated, this, &QmlBackend::updateControllers);
     connect(settings_qml, &QmlSettings::allowJoystickBackgroundEventsChanged, this, &QmlBackend::setAllowJoystickBackgroundEvents);
+    connect(settings_qml, &QmlSettings::veyraBridgeEnabledChanged, this, &QmlBackend::setAllowJoystickBackgroundEvents);
     connect(window, &QmlMainWindow::activeChanged, this, &QmlBackend::setIsAppActive);
     connect(this, &QmlBackend::sessionChanged, this, &QmlBackend::setIsAppActive);
+    connect(this, &QmlBackend::sessionChanged, this, &QmlBackend::setAllowJoystickBackgroundEvents);
     setAllowJoystickBackgroundEvents();
     setIsAppActive();
     ControllerManager::GetInstance()->SetIsAppActive(window->isActive());
@@ -508,6 +659,7 @@ bool QmlBackend::prepareFrameForPresentation(ChiakiFfmpegFrame &frame, bool use_
 
 QmlBackend::~QmlBackend()
 {
+    delete standby_session;
     teardownSession();
 #ifdef CHIAKI_HAVE_WEBENGINE
     if(request_interceptor)
@@ -959,6 +1111,10 @@ void QmlBackend::startSession(bool emit_session_changed)
 
 void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
 {
+    if (standby_session) {
+        emit error(tr("Connection failed"), tr("A rest mode request is already in progress."));
+        return;
+    }
     pending_recovered_frame.storeRelaxed(0);
 
     if (autoConnect()) {
@@ -1338,6 +1494,70 @@ void QmlBackend::wakeUpHost(int index, QString nickname)
     });
 }
 
+void QmlBackend::standbyHost(const QString &mac)
+{
+    const auto error_title = tr("Rest mode failed");
+    const auto offline_message = tr("The registered PS5 is no longer available for rest mode.");
+    const auto mac_bytes = QByteArray::fromHex(mac.toLatin1());
+    if (mac_bytes.size() != 6) {
+        emit error(error_title, offline_message);
+        return;
+    }
+    const HostMAC host_mac(reinterpret_cast<const uint8_t *>(mac_bytes.constData()));
+    if (!settings->GetRegisteredHostRegistered(host_mac)) {
+        emit error(error_title, offline_message);
+        return;
+    }
+    const auto registered = settings->GetRegisteredHost(host_mac);
+    if (!chiaki_target_is_ps5(registered.GetTarget())) {
+        emit error(error_title, offline_message);
+        return;
+    }
+    if (session) {
+        if (session->IsConnected() && session_info.duid.isEmpty()
+            && session_info.regist_key == registered.GetRPRegistKey() && session_info.morning == registered.GetRPKey())
+            stopSession(true);
+        else
+            emit error(error_title, tr("Another Remote Play session is already active."));
+        return;
+    }
+    if (standby_session) {
+        emit error(error_title, tr("A rest mode request is already in progress."));
+        return;
+    }
+
+    const auto discovered = discovery_manager.GetHosts();
+    const auto host = std::find_if(discovered.cbegin(), discovered.cend(), [&host_mac](const DiscoveryHost &host) {
+        return host.ps5 && host.GetHostMAC() == host_mac && !host.host_addr.isEmpty()
+            && host.state != CHIAKI_DISCOVERY_HOST_STATE_STANDBY;
+    });
+    if (host == discovered.cend()) {
+        emit error(error_title, offline_message);
+        return;
+    }
+
+    stopSession(false); // Cancel any scheduled bridge reconnect before opening the background session.
+    standby_session = new StandbySession(host->host_addr, registered, this);
+    connect(standby_session, &QThread::finished, this, [this, error_title, nickname = host->host_name] {
+        const QString failure = standby_session->failure;
+        standby_session->deleteLater();
+        standby_session = nullptr;
+        if (!failure.isEmpty()) {
+            emit error(error_title, failure);
+            return;
+        }
+        if (!nickname.isEmpty()) {
+            waking_sleeping_nicknames.append(nickname);
+            QTimer::singleShot(WAKEUP_PSN_IGNORE_SECONDS * 1000, this, [this, nickname] {
+                waking_sleeping_nicknames.removeOne(nickname);
+                emit hostsChanged();
+            });
+        }
+        emit hostsChanged();
+    });
+    standby_session->start();
+}
+
 void QmlBackend::setConsolePin(int index, QString console_pin)
 {
     auto server = displayServerAt(index);
@@ -1558,6 +1778,10 @@ void QmlBackend::setWebEngineHints(QQuickWebEngineProfile *profile)
 
 void QmlBackend::connectToHost(int index, QString nickname)
 {
+    if (standby_session) {
+        emit error(tr("Connection failed"), tr("A rest mode request is already in progress."));
+        return;
+    }
     window->setWindowAdjustable(false);
     auto server = displayServerAt(index);
     if (!server.valid)
@@ -1903,7 +2127,8 @@ bool QmlBackend::sendWakeup(const QString &host, const QByteArray &regist_key, b
 
 void QmlBackend::setAllowJoystickBackgroundEvents()
 {
-    ControllerManager::GetInstance()->SetAllowJoystickBackgroundEvents(settings->GetVeyraBridgeEnabled() || settings->GetAllowJoystickBackgroundEvents());
+    const bool bridge_enabled = session ? session->IsVeyraBridge() : settings->GetVeyraBridgeEnabled();
+    ControllerManager::GetInstance()->SetAllowJoystickBackgroundEvents(bridge_enabled || settings->GetAllowJoystickBackgroundEvents());
 }
 
 void QmlBackend::setIsAppActive()

@@ -16,6 +16,7 @@ Window {
     signal displaySettingsRequested()
     signal placeboSettingsRequested()
     signal mainViewRequested()
+    signal standbyRequested()
     signal closeAnimationFinished()
 
     visible: open || closing
@@ -54,7 +55,8 @@ Window {
     Behavior on y {
         NumberAnimation {
             id: menuAnimation
-            duration: 250
+            duration: 200
+            easing.type: Easing.OutCubic
             onRunningChanged: {
                 if (!running && !streamMenuWindow.open)
                     streamMenuWindow.closeAnimationFinished();
@@ -80,14 +82,25 @@ Window {
 
         Rectangle {
             anchors.fill: parent
-            color: "#2b2b2b"
+            color: "#e8202124"
+        }
+
+        Button {
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.margins: 12
+            height: 48
+            text: qsTr("Rest Mode…")
+            font.pixelSize: 16
+            enabled: Chiaki.session && Chiaki.session.connected
+            onClicked: streamMenuWindow.standbyRequested()
         }
 
         RowLayout {
             anchors {
                 left: parent.left
                 bottom: parent.bottom
-                leftMargin: 30
+                leftMargin: 32
                 bottomMargin: 40
             }
             spacing: 0
@@ -96,7 +109,7 @@ Window {
                 id: closeButton
                 Layout.rightMargin: 20
                 text: "×"
-                padding: 10
+                padding: 12
                 font.pixelSize: 50
                 down: activeFocus
                 activeFocusOnTab: true
@@ -112,8 +125,8 @@ Window {
             }
 
             ToolSeparator {
-                Layout.leftMargin: -10
-                Layout.rightMargin: 10
+                Layout.leftMargin: -12
+                Layout.rightMargin: 12
             }
 
             Slider {
@@ -123,7 +136,7 @@ Window {
                 from: 0
                 to: 128
                 Layout.preferredHeight: 100
-                padding: 10
+                padding: 12
                 stepSize: 1
                 value: Chiaki.settings.audioVolume
                 onMoved: Chiaki.settings.audioVolume = value
@@ -135,22 +148,22 @@ Window {
                     anchors {
                         top: parent.bottom
                         horizontalCenter: parent.horizontalCenter
-                        leftMargin: 10
+                        leftMargin: 12
                     }
                     text: ((parent.value / 128.0) * 100).toFixed(0) + qsTr("% Volume")
                 }
             }
 
             ToolSeparator {
-                Layout.leftMargin: -10
-                Layout.rightMargin: -10
+                Layout.leftMargin: -12
+                Layout.rightMargin: -12
             }
 
             ToolButton {
                 id: muteButton
                 Layout.rightMargin: 20
                 text: qsTr("Mic")
-                padding: 10
+                padding: 12
                 checkable: true
                 enabled: Chiaki.session && Chiaki.session.connected
                 checked: Chiaki.session && !Chiaki.session.muted
@@ -164,7 +177,7 @@ Window {
             ToolButton {
                 id: zoomButton
                 text: qsTr("Zoom")
-                padding: 10
+                padding: 12
                 checkable: true
                 checked: Chiaki.window.videoMode == ChiakiWindow.VideoMode.Zoom
                 onToggled: Chiaki.window.videoMode = Chiaki.window.videoMode == ChiakiWindow.VideoMode.Zoom ? ChiakiWindow.VideoMode.Normal : ChiakiWindow.VideoMode.Zoom
@@ -192,7 +205,7 @@ Window {
                     anchors {
                         top: parent.bottom
                         horizontalCenter: parent.horizontalCenter
-                        leftMargin: 10
+                        leftMargin: 12
                     }
                     text: {
                         if (parent.value === -1)
@@ -205,15 +218,15 @@ Window {
             }
 
             ToolSeparator {
-                Layout.leftMargin: -10
-                Layout.rightMargin: -10
+                Layout.leftMargin: -12
+                Layout.rightMargin: -12
             }
 
             ToolButton {
                 id: stretchButton
-                Layout.rightMargin: 50
+                Layout.rightMargin: 48
                 text: qsTr("Stretch")
-                padding: 10
+                padding: 12
                 checkable: true
                 checked: Chiaki.window.videoMode == ChiakiWindow.VideoMode.Stretch
                 onToggled: Chiaki.window.videoMode = Chiaki.window.videoMode == ChiakiWindow.VideoMode.Stretch ? ChiakiWindow.VideoMode.Normal : ChiakiWindow.VideoMode.Stretch
@@ -225,8 +238,11 @@ Window {
 
             ToolButton {
                 id: defaultButton
+                Layout.minimumHeight: 44
+                font.pixelSize: 14
+                background: Rectangle { radius: 4; color: defaultButton.checked ? Material.accent : "transparent" }
                 text: qsTr("Default")
-                padding: 10
+                padding: 12
                 checkable: true
                 checked: Chiaki.window.videoPreset == ChiakiWindow.VideoPreset.Default
                 onToggled: {
@@ -240,14 +256,17 @@ Window {
             }
 
             ToolSeparator {
-                Layout.leftMargin: -10
-                Layout.rightMargin: -10
+                Layout.leftMargin: -12
+                Layout.rightMargin: -12
             }
 
             ToolButton {
                 id: highQualityButton
+                Layout.minimumHeight: 44
+                font.pixelSize: 14
+                background: Rectangle { radius: 4; color: highQualityButton.checked ? Material.accent : "transparent" }
                 text: qsTr("High Quality")
-                padding: 10
+                padding: 12
                 checkable: true
                 checked: Chiaki.window.videoPreset == ChiakiWindow.VideoPreset.HighQuality
                 onToggled: {
@@ -262,8 +281,11 @@ Window {
 
             ToolButton {
                 id: highQualitySpatialButton
+                Layout.minimumHeight: 44
+                font.pixelSize: 14
+                background: Rectangle { radius: 4; color: highQualitySpatialButton.checked ? Material.accent : "transparent" }
                 text: qsTr("HQ + Spatial")
-                padding: 10
+                padding: 12
                 checkable: true
                 checked: Chiaki.window.videoPreset == ChiakiWindow.VideoPreset.HighQualitySpatial
                 onToggled: {
@@ -278,8 +300,11 @@ Window {
 
             ToolButton {
                 id: highQualityAdvancedSpatialButton
+                Layout.minimumHeight: 44
+                font.pixelSize: 14
+                background: Rectangle { radius: 4; color: highQualityAdvancedSpatialButton.checked ? Material.accent : "transparent" }
                 text: qsTr("HQ + Adv Spatial")
-                padding: 10
+                padding: 12
                 checkable: true
                 checked: Chiaki.window.videoPreset == ChiakiWindow.VideoPreset.HighQualityAdvancedSpatial
                 onToggled: {
@@ -293,15 +318,18 @@ Window {
             }
 
             ToolSeparator {
-                Layout.leftMargin: -10
-                Layout.rightMargin: -10
+                Layout.leftMargin: -12
+                Layout.rightMargin: -12
             }
 
             ToolButton {
                 id: customButton
+                Layout.minimumHeight: 44
+                font.pixelSize: 14
+                background: Rectangle { radius: 4; color: customButton.checked ? Material.accent : "transparent" }
                 text: qsTr("Custom")
                 Layout.rightMargin: 40
-                padding: 10
+                padding: 12
                 checkable: true
                 checked: Chiaki.window.videoPreset == ChiakiWindow.VideoPreset.Custom
                 onToggled: {
@@ -317,7 +345,7 @@ Window {
             ToolButton {
                 id: displaySettingsButton
                 text: qsTr("Display")
-                padding: 10
+                padding: 12
                 checkable: false
                 icon.source: "qrc:/icons/settings-20px.svg"
                 onClicked: streamMenuWindow.displaySettingsRequested()
@@ -331,7 +359,7 @@ Window {
                 id: placeboSettingsButton
                 text: qsTr("Placebo")
                 icon.source: "qrc:/icons/settings-20px.svg"
-                padding: 10
+                padding: 12
                 checkable: false
                 visible: Chiaki.window.videoPreset == ChiakiWindow.VideoPreset.Custom
                 onClicked: streamMenuWindow.placeboSettingsRequested()
@@ -345,7 +373,7 @@ Window {
             anchors {
                 right: consoleNameLabel.right
                 bottom: consoleNameLabel.top
-                bottomMargin: 5
+                bottomMargin: 4
             }
             text: "Mbps"
             font.pixelSize: 18
@@ -355,11 +383,12 @@ Window {
                 anchors {
                     right: parent.left
                     baseline: parent.baseline
-                    rightMargin: 5
+                    rightMargin: 4
                 }
                 text: visible && Chiaki.session ? Chiaki.session.measuredBitrate.toFixed(1) : ""
                 color: Material.accent
                 font.bold: true
+                font.family: "monospace"
                 font.pixelSize: 28
             }
         }
@@ -369,7 +398,7 @@ Window {
             anchors {
                 right: parent.right
                 verticalCenter: parent.verticalCenter
-                rightMargin: 30
+                rightMargin: 32
             }
             text: {
                 if (!Chiaki.session)
@@ -398,11 +427,12 @@ Window {
                         anchors {
                             right: parent.left
                             baseline: parent.baseline
-                            rightMargin: 5
+                            rightMargin: 4
                         }
                         text: visible ? "%1<font size=\"1\">%</font>".arg((((Chiaki.session && isFinite(Chiaki.session.averagePacketLoss)) ? Chiaki.session.averagePacketLoss : 0) * 100).toFixed(1)) : ""
                         color: "#ef9a9a"
                         font.bold: true
+                        font.family: "monospace"
                         font.pixelSize: 18
                     }
                 }
@@ -421,11 +451,12 @@ Window {
                         anchors {
                             right: parent.left
                             baseline: parent.baseline
-                            rightMargin: 5
+                            rightMargin: 4
                         }
                         text: visible ? Chiaki.window.droppedFrames : ""
                         color: "#ef9a9a"
                         font.bold: true
+                        font.family: "monospace"
                         font.pixelSize: 18
                     }
                 }
