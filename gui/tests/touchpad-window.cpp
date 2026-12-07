@@ -1,0 +1,343 @@
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
+// Built by check-touchpad.py using the window and session methods under test.
+#include <QGuiApplication>
+#include <QLineF>
+#include <QLoggingCategory>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QTest>
+#include <QTimer>
+#include <algorithm>
+#include <cassert>
+#include <memory>
+
+#include "bridgecontrollerselection.h"
+#include <chiaki/session.h>
+
+Q_LOGGING_CATEGORY(chiakiGui, "chiaki.gui", QtInfoMsg)
+
+struct Controller
+{
+    bool IsConnected() const { return true; }
+    int GetDeviceID() const { return 1; }
+    QString GetGUIDString() const { return QStringLiteral("test-controller"); }
+    QString GetName() const { return QStringLiteral("Test controller"); }
+    ChiakiControllerState GetState() const { return state; }
+    ChiakiControllerState state;
+};
+
+class StreamSession : public QObject
+{
+public:
+    explicit StreamSession(bool bridge) : veyra_bridge(bridge)
+    {
+        /* TOUCHPAD_TIMER */
+        chiaki_controller_state_set_idle(&keyboard_state);
+        chiaki_controller_state_set_idle(&touch_state);
+        chiaki_controller_state_set_idle(&dpad_touch_state);
+        chiaki_controller_state_set_idle(&session.controller_state);
+        auto &connection = session.stream_connection;
+        assert(chiaki_mutex_init(&connection.feedback_sender_mutex, false) == CHIAKI_ERR_SUCCESS);
+        // Exercise the real history encoder and inspect its send queue without a network thread.
+        auto &sender = connection.feedback_sender;
+        assert(chiaki_mutex_init(&sender.state_mutex, false) == CHIAKI_ERR_SUCCESS);
+        assert(chiaki_cond_init(&sender.state_cond) == CHIAKI_ERR_SUCCESS);
+        assert(chiaki_feedback_history_buffer_init(&sender.history_buf, 16) == CHIAKI_ERR_SUCCESS);
+        chiaki_controller_state_set_idle(&sender.controller_state_history_prev);
+        chiaki_controller_state_set_idle(&sender.controller_state);
+        chiaki_log_init(&log, 0, nullptr, nullptr);
+        sender.log = &log;
+        connection.feedback_sender_active = true;
+    }
+
+    ~StreamSession()
+    {
+        auto &connection = session.stream_connection;
+        auto &sender = connection.feedback_sender;
+        chiaki_feedback_history_buffer_fini(&sender.history_buf);
+        chiaki_cond_fini(&sender.state_cond);
+        chiaki_mutex_fini(&sender.state_mutex);
+        chiaki_mutex_fini(&connection.feedback_sender_mutex);
+    }
+
+    bool IsVeyraBridge() const { return veyra_bridge; }
+    ChiakiLog *GetChiakiLog() { return &log; }
+    void BridgeInputStatusChanged() {}
+    void BlockInput(bool block) { input_block = block ? 1 : 2; SendFeedbackState(); }
+    void HandleMouseMoveEvent(QMouseEvent *, qreal, qreal) { ++legacy_mouse_events; }
+    void HandleMousePressEvent(QMouseEvent *) { ++legacy_mouse_events; }
+    void HandleMouseReleaseEvent(QMouseEvent *) { ++legacy_mouse_events; }
+    void HandleTouchEvent(QTouchEvent *, qreal, qreal) {}
+    void HandleDpadTouchEvent(ChiakiControllerState *) { assert(false); }
+    void StartTouchpadPress();
+    void CancelTouchpadPress();
+    bool HandleTouchpadPointerEvent(QEvent *, qreal, qreal, bool);
+    void SendFeedbackState();
+
+    const bool veyra_bridge;
+    ChiakiSession session = {};
+    ChiakiLog log = {};
+    int veyra_controller_id = -1;
+    QString veyra_controller_guid, bridge_input_status;
+    QMap<int, Controller *> controllers;
+    int legacy_mouse_events = 0;
+    int input_block = 0;
+    int dpad_touch_shortcut1 = 0, dpad_touch_shortcut2 = 0;
+    int dpad_touch_shortcut3 = 0, dpad_touch_shortcut4 = 0;
+    int dpad_touch_increment = 0, dpad_touch_id = -1;
+    bool dpad_regular_touch_switched = false, dpad_regular = true;
+    QTimer *dpad_touch_stop_timer = nullptr;
+    ChiakiControllerState keyboard_state, touch_state, dpad_touch_state;
+    const float PS_TOUCHPAD_MAX_X = 1919, PS_TOUCHPAD_MAX_Y = 1079;
+    static constexpr int NEW_DPAD_TOUCH_INTERVAL_MS = 400;
+    /* TOUCHPAD_FIELDS */
+};
+
+class QuickWindow : public QQuickWindow
+{
+public:
+    int pointer_events = 0;
+
+    bool event(QEvent *event) override
+    {
+        if (event->isPointerEvent()) {
+            if (event->type() != QEvent::MouseMove)
+                ++pointer_events;
+            event->ignore();
+            return true;
+        }
+        return QQuickWindow::event(event);
+    }
+};
+
+class QmlMainWindow : public QWindow
+{
+public:
+    struct Settings {
+        bool GetFullscreenDoubleClickEnabled() const { return true; }
+        bool GetHideCursor() const { return false; }
+    };
+    Settings settings_storage;
+    Settings *settings = &settings_storage;
+    StreamSession *session = nullptr;
+    QuickWindow quick_storage;
+    QuickWindow *quick_window = &quick_storage;
+    QQuickItem *quick_item = nullptr;
+    int grab_input = 0;
+    bool has_video = false;
+    int fullscreen_toggles = 0;
+    void fullscreenTime() { ++fullscreen_toggles; }
+    void normalTime() { ++fullscreen_toggles; }
+    void grabInput();
+    void releaseInput();
+    bool event(QEvent *event) override;
+};
+
+/* IMPLEMENTATIONS */
+
+constexpr QPoint start(250, 250);
+constexpr QPoint moved(500, 250);
+
+const uint8_t *history_event(StreamSession &session, size_t offset)
+{
+    const auto &sender = session.session.stream_connection.feedback_sender;
+    assert(offset < sender.history_packet_len);
+    const auto index = (sender.history_packet_begin + offset) % CHIAKI_FEEDBACK_HISTORY_PACKET_QUEUE_SIZE;
+    return sender.history_packets[index]; // The newest event is first in each packet.
+}
+
+void expect_touch(StreamSession &session, int x, uint32_t other_buttons = 0)
+{
+    const auto &state = session.session.controller_state;
+    assert(state.buttons == (other_buttons | CHIAKI_CONTROLLER_BUTTON_TOUCHPAD));
+    assert(state.touches[0].id >= 0 && state.touches[1].id == -1);
+    assert(state.touches[0].x == x && state.touches[0].y == 539);
+}
+
+void expect_released(StreamSession &session, uint32_t other_buttons = 0)
+{
+    const auto &state = session.session.controller_state;
+    assert(state.buttons == other_buttons);
+    assert(state.touches[0].id == -1 && state.touches[1].id == -1);
+    assert(!session.long_press_timer.isActive());
+}
+
+void check_overlay_grabs(QmlMainWindow &window, QQmlEngine &engine)
+{
+    QQmlComponent fixture(&engine);
+    fixture.setData(R"qml(
+import QtQuick
+import QtQuick.Controls
+Item {
+    id: view
+    width: 1000; height: 500
+    property int grabs: 0
+    property int streamMenuHeight: 200
+    property bool useSeparateMenuWindow: false
+    property alias menu: menuController
+    property alias errorText: errorTitleLabel.text
+    Item { id: spinner }
+    function grabInput(item) { grabs++; }
+    function releaseInput() { if (grabs > 0) grabs--; }
+    function updateOverlayInteractionActive() {}
+    Component {
+        id: menuContentComponent
+        Item { property Item initialFocusItem: null }
+    }
+    /* MENU_CONTROLLER */
+    /* MENU_VIEW */
+    /* ERROR_TITLE */
+}
+)qml", QUrl("file:///touchpad-overlay-fixture.qml"));
+    if (!fixture.isReady())
+        qFatal("%s", qPrintable(fixture.errorString()));
+    std::unique_ptr<QObject> view(fixture.create());
+    assert(view);
+    auto *item = qobject_cast<QQuickItem *>(view.get());
+    item->setParentItem(window.quick_window->contentItem());
+    auto *menu = view->property("menu").value<QObject *>();
+    assert(QMetaObject::invokeMethod(menu, "toggle"));
+    assert(view->property("grabs").toInt() == 1);
+    item->setVisible(false);
+    item->setVisible(true);
+    assert(QMetaObject::invokeMethod(menu, "close"));
+    assert(view->property("grabs").toInt() == 0);
+    qInfo("PASS showing an open menu again does not leave input grabbed");
+
+    view->setProperty("errorText", "Test error");
+    assert(view->property("grabs").toInt() == 1);
+    view->setProperty("errorText", "");
+    window.grab_input = view->property("grabs").toInt();
+    assert(window.grab_input == 0);
+    QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, start);
+    expect_touch(*window.session, 479);
+    QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, start);
+    expect_released(*window.session);
+    qInfo("PASS clearing an error restores desktop touchpad input");
+}
+
+int main(int argc, char **argv)
+{
+    QGuiApplication application(argc, argv);
+    QmlMainWindow window;
+    window.resize(1000, 500);
+    window.show();
+    application.processEvents();
+    StreamSession bridge(true);
+    window.session = &bridge;
+
+    Controller xbox;
+    chiaki_controller_state_set_idle(&xbox.state);
+    xbox.state.buttons = CHIAKI_CONTROLLER_BUTTON_OPTIONS;
+    bridge.controllers.insert(xbox.GetDeviceID(), &xbox);
+    bridge.SendFeedbackState();
+    QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, start);
+    expect_touch(bridge, 479, xbox.state.buttons);
+    assert(!bridge.long_press_timer.isActive());
+    assert(history_event(bridge, 1)[0] == 0xd0);
+    assert(history_event(bridge, 2)[1] == 0xb1);
+    QTest::mouseMove(&window, moved);
+    expect_touch(bridge, 959, xbox.state.buttons);
+    assert(history_event(bridge, 3)[0] == 0xd0);
+    assert(history_event(bridge, 3)[2] == (959 >> 4));
+    QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, moved);
+    expect_released(bridge, xbox.state.buttons);
+    assert(history_event(bridge, 4)[1] == 0x91);
+    assert(history_event(bridge, 5)[0] == 0xc0);
+    assert(window.quick_window->pointer_events == 0);
+    qInfo("PASS desktop mouse sends immediate touch, drag and release history with OPTIONS preserved");
+
+    bridge.controllers.clear();
+    QMouseEvent dbl_click(QEvent::MouseButtonDblClick, start, start, start,
+                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&window, &dbl_click);
+    expect_touch(bridge, 479);
+    QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, start);
+    expect_released(bridge);
+    assert(window.fullscreen_toggles == 0);
+    qInfo("PASS bridge double-click starts a touch without a selected controller");
+
+    auto *device = QTest::createTouchDevice();
+    QTest::touchEvent(&window, device).press(0, start).commit();
+    expect_touch(bridge, 479);
+    auto &sender = bridge.session.stream_connection.feedback_sender;
+    const auto sequence = sender.history_seq_num;
+    QMouseEvent duplicate(QEvent::MouseButtonPress, moved, moved, moved, Qt::LeftButton,
+                          Qt::LeftButton, Qt::NoModifier, Qt::MouseEventSynthesizedByQt);
+    QCoreApplication::sendEvent(&window, &duplicate);
+    assert(sender.history_seq_num == sequence);
+    QTest::touchEvent(&window, device).move(0, moved).commit();
+    expect_touch(bridge, 959);
+    QTest::touchEvent(&window, device).release(0, moved).commit();
+    expect_released(bridge);
+    qInfo("PASS touch sequence reaches feedback and its synthesized mouse event is ignored");
+
+    QTest::touchEvent(&window, device).press(0, start).commit();
+    QTouchEvent cancel(QEvent::TouchCancel, device);
+    QCoreApplication::sendEvent(&window, &cancel);
+    assert(cancel.isAccepted());
+    expect_released(bridge);
+    QTest::touchEvent(&window, device).release(0, start).commit();
+    QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, start);
+    window.grabInput();
+    expect_released(bridge);
+    assert(history_event(bridge, sender.history_packet_len - 1)[0] == 0xc0);
+    QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, start);
+    window.releaseInput();
+    qInfo("PASS cancel and input grab clear contact in the outgoing history");
+
+    QQmlEngine engine;
+    QQmlComponent fixture(&engine);
+    fixture.setData(R"qml(
+import QtQuick
+import QtQuick.Controls
+Item {
+    width: 1000; height: 500
+    /* CURRENT_BRIDGE_CONTROLS */
+    StackView {
+        id: stack
+        anchors.fill: parent
+        initialItem: Item {
+            property alias bridgeControls: panel
+            Item {
+                id: panel
+                objectName: "veyraBridgeControls"
+                x: 400; y: 150; width: 200; height: 200
+            }
+        }
+    }
+}
+)qml", QUrl("file:///touchpad-panel-fixture.qml"));
+    if (!fixture.isReady())
+        qFatal("%s", qPrintable(fixture.errorString()));
+    std::unique_ptr<QObject> root(fixture.createWithInitialProperties({
+        {"parent", QVariant::fromValue(window.quick_window->contentItem())}
+    }));
+    assert(root);
+    window.quick_item = qobject_cast<QQuickItem *>(root.get());
+    assert(!window.quick_window->findChild<QQuickItem *>("veyraBridgeControls"));
+    const auto before_panel = sender.history_seq_num;
+    const int qml_events = window.quick_window->pointer_events;
+    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, moved);
+    assert(sender.history_seq_num == before_panel);
+    assert(window.quick_window->pointer_events == qml_events + 2);
+    qInfo("PASS panel press reaches QML without creating a PS5 touch");
+
+    check_overlay_grabs(window, engine);
+
+    StreamSession regular(false);
+    window.session = &regular;
+    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, start);
+    expect_released(regular);
+    QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, start);
+    assert(regular.long_press_timer.isActive());
+    assert(regular.session.controller_state.buttons == 0);
+    QTest::qWait(480);
+    expect_touch(regular, 479);
+    QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, start);
+    expect_released(regular);
+    assert(regular.legacy_mouse_events == 4);
+    qInfo("PASS ordinary sessions retain 400 ms long press and legacy mouse forwarding");
+}

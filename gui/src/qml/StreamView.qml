@@ -11,8 +11,10 @@ import "controls" as C
 Item {
     id: view
     readonly property int effectiveAudioVideoDisabled: Chiaki.settings.veyraBridgeEnabled ? 3 : Chiaki.settings.audioVideoDisabled
+    property alias bridgeControls: bridgeControlsPane
 
     Pane {
+        id: bridgeControlsPane
         objectName: "veyraBridgeControls"
         visible: Chiaki.settings.veyraBridgeEnabled
         anchors.centerIn: parent
@@ -165,6 +167,7 @@ Item {
         errorTextLabel.text = "";
         sessionLoading = !(Chiaki.window.loadingTransitionComplete || (view.effectiveAudioVideoDisabled & 0x02));
     }
+    StackView.onDeactivating: menuController.close()
     StackView.onDeactivated: Chiaki.window.keepVideo = false
 
     Component.onCompleted: {
@@ -208,6 +211,8 @@ Item {
                     view.grabInput(null);
                 }
                 open = true;
+                if (!useSeparateMenuWindow)
+                    view.grabInput(inlineMenuContent.item?.initialFocusItem);
             }
             view.updateOverlayInteractionActive();
         }
@@ -299,13 +304,22 @@ Item {
 
             Label {
                 id: errorTitleLabel
+                property bool inputGrabbed: false
                 anchors {
                     bottom: spinner.top
                     horizontalCenter: spinner.horizontalCenter
                 }
                 font.pixelSize: 24
                 visible: text
-                onVisibleChanged: if (visible) view.grabInput(errorTitleLabel)
+                onVisibleChanged: {
+                    if (inputGrabbed === visible)
+                        return;
+                    inputGrabbed = visible;
+                    if (visible)
+                        view.grabInput(errorTitleLabel);
+                    else
+                        view.releaseInput();
+                }
                 Keys.onReturnPressed: root.showMainView()
                 Keys.onEscapePressed: root.showMainView()
             }
@@ -959,11 +973,6 @@ Item {
         y: menuController.open ? parent.height - height : parent.height
         visible: !useSeparateMenuWindow && (menuController.open || menuController.closing)
         enabled: !useSeparateMenuWindow && menuController.open
-        onVisibleChanged: {
-            if (visible)
-                view.grabInput(inlineMenuContent.item ? inlineMenuContent.item.initialFocusItem : null);
-        }
-
         Behavior on y {
             NumberAnimation {
                 id: inlineMenuAnimation

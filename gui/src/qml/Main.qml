@@ -9,6 +9,7 @@ Item {
     id: root
     property list<Item> restoreFocusItems
     property bool initialAsk: false
+    readonly property Item bridgeControls: stack.currentItem?.bridgeControls ?? null
     readonly property bool preferSeparateStreamSettingsWindows: Chiaki.window.runtimeRendererBackend === 1 && Chiaki.session
     property bool useSeparateStreamSettingsWindows: false
     Material.theme: Material.Dark
