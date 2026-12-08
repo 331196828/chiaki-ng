@@ -8,6 +8,10 @@
 
 #ifdef CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER
 #include <SDL.h>
+#include "triggerrumble.h"
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 #endif
 
 /* PS5 trigger effect documentation:
@@ -896,8 +900,45 @@ void Controller::ChangePlayerIndex(const uint8_t player_index)
 void Controller::SetTriggerEffects(uint8_t type_left, const uint8_t *data_left, uint8_t type_right, const uint8_t *data_right)
 {
 #ifdef CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER
-	if((!is_dualsense && !is_dualsense_edge) || !controller)
+	if(!controller)
 		return;
+	if(!is_dualsense && !is_dualsense_edge)
+	{
+#if SDL_VERSION_ATLEAST(2, 0, 18) // The capability query was added after the rumble API.
+#ifdef Q_OS_WIN
+		// The installed SDL2.dll may lack these exports even with newer build headers.
+		static const auto sdl = GetModuleHandleW(L"SDL2.dll");
+		static const auto has_trigger_rumble = sdl ? reinterpret_cast<decltype(&SDL_GameControllerHasRumbleTriggers)>(
+			GetProcAddress(sdl, "SDL_GameControllerHasRumbleTriggers")) : nullptr;
+		static const auto rumble_triggers = [] {
+			const auto rumble = sdl ? reinterpret_cast<decltype(&SDL_GameControllerRumbleTriggers)>(
+				GetProcAddress(sdl, "SDL_GameControllerRumbleTriggers")) : nullptr;
+			if(!has_trigger_rumble || !rumble)
+				SDL_LogWarn(SDL_LOG_CATEGORY_INPUT, "SDL2.dll lacks trigger rumble support");
+			return has_trigger_rumble ? rumble : nullptr;
+		}();
+		if(!rumble_triggers)
+			return;
+#else
+		const auto has_trigger_rumble = SDL_GameControllerHasRumbleTriggers;
+		const auto rumble_triggers = SDL_GameControllerRumbleTriggers;
+#endif
+		if(has_trigger_rumble(controller))
+		{
+			const auto left = TriggerRumble::MapEffect(type_left, data_left);
+			const auto right = TriggerRumble::MapEffect(type_right, data_right);
+			// Use a bounded pulse for each effect update. Zero stops the corresponding motor.
+			rumble_triggers(controller, left, right, (left || right) ? 250 : 0);
+		}
+#else
+		static const bool logged = [] {
+			SDL_LogWarn(SDL_LOG_CATEGORY_INPUT, "Trigger rumble requires SDL 2.0.18 or newer");
+			return true;
+		}();
+		(void)logged;
+#endif
+		return;
+	}
 	DS5EffectsState_t state;
 	SDL_zero(state);
 	state.rgucUnknown1[4] = manager->GetDualSenseIntensity();
