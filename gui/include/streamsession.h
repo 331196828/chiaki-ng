@@ -42,6 +42,7 @@
 #include <QThread>
 #include <QWaitCondition>
 #include <QAtomicInteger>
+#include <atomic>
 #if CHIAKI_GUI_ENABLE_SPEEX
 #include <QQueue>
 #include <speex/speex_echo.h>
@@ -257,7 +258,7 @@ class StreamSession : public QObject
 		QPair<uint16_t, uint16_t> dpad_touch_value;
 		QTimer *dpad_touch_timer, *dpad_touch_stop_timer;
 		QElapsedTimer double_tap_timer;
-		RumbleHapticsIntensity rumble_haptics_intensity;
+		std::atomic<RumbleHapticsIntensity> rumble_haptics_intensity{RumbleHapticsIntensity::Off};
 		bool start_mic_unmuted;
 		bool session_started;
 
