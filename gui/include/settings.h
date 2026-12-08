@@ -749,6 +749,7 @@ class Settings : public QObject
 		void HiddenHostsUpdated();
 		void ManualHostsUpdated();
 		void ControllerMappingsUpdated();
+		void RumbleHapticsIntensityChanged(RumbleHapticsIntensity intensity);
 		void CurrentProfileChanged();
 		void ProfilesUpdated();
 		void PlaceboSettingsUpdated();

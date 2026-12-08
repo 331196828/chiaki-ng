@@ -413,7 +413,6 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	allow_unmute = false;
 	dpad_regular = true;
 	dpad_regular_touch_switched = false;
-	rumble_haptics_intensity = RumbleHapticsIntensity::Off;
 	input_block = 0;
 	player_index = 0;
 	memset(led_color, 0, sizeof(led_color));
@@ -485,12 +484,16 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 
 	ChiakiConnectInfo chiaki_connect_info = {};
 	chiaki_connect_info.ps5 = chiaki_target_is_ps5(connect_info.target);
+	const bool native_haptics = !veyra_bridge && connect_info.enable_dualsense;
+	const bool bridge_haptics = veyra_bridge && chiaki_connect_info.ps5;
+	const bool receive_haptics = native_haptics || bridge_haptics;
 	chiaki_connect_info.host = host_str.constData();
 	chiaki_connect_info.video_profile = connect_info.video_profile;
 	chiaki_connect_info.video_profile_auto_downgrade = true;
 	chiaki_connect_info.enable_keyboard = false;
 	chiaki_connect_info.enable_idr_on_fec_failure = connect_info.enable_idr_on_fec_failure;
-	chiaki_connect_info.enable_dualsense = connect_info.enable_dualsense;
+	// Request DualSense packets from the PS5 even when the bridge uses rumble conversion.
+	chiaki_connect_info.enable_dualsense = receive_haptics;
 	chiaki_connect_info.packet_loss_max = connect_info.packet_loss_max;
 	chiaki_connect_info.auto_regist = connect_info.auto_regist;
 	chiaki_connect_info.audio_video_disabled = connect_info.audio_video_disabled;
@@ -585,9 +588,9 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	chiaki_audio_header_set(&audio_header, 2, 16, MICROPHONE_SAMPLES * 100, MICROPHONE_SAMPLES);
 	chiaki_opus_encoder_header(&audio_header, &opus_encoder, &session);
 
-	if (!veyra_bridge && connect_info.enable_dualsense)
+	if (receive_haptics)
 	{
-		ChiakiAudioSink haptics_sink;
+		ChiakiAudioSink haptics_sink = {};
 		haptics_sink.user = this;
 		haptics_sink.frame_cb = HapticsFrameCb;
 		chiaki_session_set_haptics_sink(&session, &haptics_sink);
@@ -689,7 +692,7 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	}
 #endif
 	key_map = connect_info.key_map;
-	if (connect_info.enable_dualsense)
+	if (native_haptics)
 	{
 		InitHaptics();
 #if CHIAKI_GUI_ENABLE_STEAMDECK_NATIVE
@@ -700,8 +703,19 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 			QTimer::singleShot(STEAMDECK_HAPTIC_CONNECT_DELAY_MS, this, &StreamSession::ConnectSdeckHaptics);
 		}
 #endif
-		rumble_haptics_intensity = connect_info.rumble_haptics_intensity;
+	}
+	if (receive_haptics)
+	{
+		rumble_haptics_intensity.store(bridge_haptics ? connect_info.settings->GetRumbleHapticsIntensity()
+			: connect_info.rumble_haptics_intensity, std::memory_order_relaxed);
 		ConnectRumbleHaptics();
+	}
+	if (bridge_haptics)
+	{
+		connect(connect_info.settings, &Settings::RumbleHapticsIntensityChanged, this, [this](RumbleHapticsIntensity intensity) {
+			rumble_haptics_intensity.store(intensity, std::memory_order_relaxed);
+			rumble_haptics.clear();
+		});
 	}
 	UpdateGamepads();
 	QTimer *packet_loss_timer = new QTimer(this);
@@ -2116,7 +2130,7 @@ void StreamSession::ConnectRumbleHaptics()
 
 void StreamSession::QueueRumbleHaptics(uint16_t strength)
 {
-	if(!rumble_haptics_connected)
+	if(!rumble_haptics_connected || rumble_haptics_intensity.load(std::memory_order_relaxed) == RumbleHapticsIntensity::Off)
 		return;
 	rumble_haptics.enqueue(strength);
 }
@@ -2480,7 +2494,7 @@ void StreamSession::PushHapticsFrame(uint8_t *buf, size_t buf_size)
 	}
 
 #if CHIAKI_GUI_ENABLE_STEAMDECK_NATIVE
-	if(sdeck && haptics_handheld > 0 && enable_steamdeck_haptics)
+	if(!veyra_bridge && sdeck && haptics_handheld > 0 && enable_steamdeck_haptics)
 	{
 		if(ps5_rumble_intensity < 0 || haptic_override < 0.01)
 			return;
@@ -2515,7 +2529,8 @@ void StreamSession::PushHapticsFrame(uint8_t *buf, size_t buf_size)
 		return;
 	}
 #endif
-	if((rumble_haptics_intensity != RumbleHapticsIntensity::Off) && haptics_output == 0)
+	const auto rumble_intensity = rumble_haptics_intensity.load(std::memory_order_relaxed);
+	if(rumble_intensity != RumbleHapticsIntensity::Off && haptics_output == 0)
 	{
 		int16_t amplitudel = 0, amplituder = 0;
 		uint32_t suml = 0, sumr = 0;
@@ -2539,7 +2554,7 @@ void StreamSession::PushHapticsFrame(uint8_t *buf, size_t buf_size)
 		temp_right = (temp_right > HAPTIC_RUMBLE_MIN_STRENGTH) ? temp_right : 0;
 		if(temp_left == 0 && temp_right == 0)
 			return;
-		switch(rumble_haptics_intensity)
+		switch(rumble_intensity)
 		{
 			case RumbleHapticsIntensity::VeryWeak:
 				left = temp_left / 5;

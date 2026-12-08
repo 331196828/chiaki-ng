@@ -445,6 +445,7 @@ RumbleHapticsIntensity Settings::GetRumbleHapticsIntensity() const
 void Settings::SetRumbleHapticsIntensity(RumbleHapticsIntensity intensity)
 {
 	settings.setValue("settings/rumble_haptics_intensity", intensities[intensity]);
+	emit RumbleHapticsIntensityChanged(intensity);
 }
 
 static const QMap<ChiakiVideoResolutionPreset, QString> resolutions = {
