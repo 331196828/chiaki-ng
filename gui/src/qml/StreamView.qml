@@ -52,9 +52,10 @@ Item {
                 Label { text: "手柄输入状态"; color: "#b8bcc2"; font.pixelSize: 16 }
                 Label { text: Chiaki.session ? Chiaki.session.bridgeInputStatus : "未连接"; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; font.bold: true; font.pixelSize: 16 }
             }
-            Button { text: "PS 键"; Layout.fillWidth: true; Layout.preferredHeight: 48; Material.background: Material.accent; enabled: !!Chiaki.session; onClicked: Chiaki.sessionGoHome() }
+            Button { objectName: "veyraBridgeControl"; text: "PS 键"; Layout.fillWidth: true; Layout.preferredHeight: 48; Material.background: Material.accent; enabled: !!Chiaki.session; onClicked: Chiaki.sessionGoHome() }
             Label { text: "后台运行已启用；音视频由 Veyra 和采集卡提供。"; color: "#b8bcc2"; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
             CheckBox {
+                objectName: "veyraBridgeControl"
                 text: "自动重连（局域网）"
                 Layout.minimumHeight: 44
                 checked: Chiaki.settings.veyraAutoReconnect
@@ -63,9 +64,9 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
-                Button { text: "最小化到系统托盘"; Layout.fillWidth: true; Layout.preferredHeight: 44; flat: true; onClicked: Chiaki.minimizeBridgeToTray() }
-                Button { text: "后台运行（最小化）"; Layout.fillWidth: true; Layout.preferredHeight: 44; flat: true; onClicked: Chiaki.window.showMinimized() }
-                Button { text: "停止桥接"; Layout.fillWidth: true; Layout.preferredHeight: 44; flat: true; onClicked: Chiaki.stopSession(false) }
+                Button { objectName: "veyraBridgeControl"; text: "最小化到系统托盘"; Layout.fillWidth: true; Layout.preferredHeight: 44; flat: true; onClicked: Chiaki.minimizeBridgeToTray() }
+                Button { objectName: "veyraBridgeControl"; text: "后台运行（最小化）"; Layout.fillWidth: true; Layout.preferredHeight: 44; flat: true; onClicked: Chiaki.window.showMinimized() }
+                Button { objectName: "veyraBridgeControl"; text: "停止桥接"; Layout.fillWidth: true; Layout.preferredHeight: 44; flat: true; onClicked: Chiaki.stopSession(false) }
             }
         }
     }

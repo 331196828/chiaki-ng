@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
 """Run the offscreen touchpad checks on Linux without linking the GUI.
 
-Requires Qt 6 Quick, Test and the QtQuick Controls/Material QML modules.
+Requires Qt 6 Quick, Test and the QtQuick Layouts and Controls/Material QML modules.
 Run with: python3 gui/tests/check-touchpad.py <configured CMake build directory>
 """
 
@@ -50,6 +50,9 @@ def main():
     tests = tests.replace("/* IMPLEMENTATIONS */", implementations)
     tests = tests.replace("/* CURRENT_BRIDGE_CONTROLS */", between(
         main_view, "    readonly property Item bridgeControls:", "    readonly property bool preferSeparate"))
+    tests = tests.replace("/* BRIDGE_PANE */", between(
+        qml, "    Pane {\n        id: bridgeControlsPane", "    Label {\n        visible: Chiaki.settings.veyraBridgeEnabled")
+        .replace("Chiaki.", "testChiaki."))
     tests = tests.replace("/* MENU_CONTROLLER */", between(
         qml, "    QtObject {\n        id: menuController", "    Rectangle {\n        id: loadingView")
         .replace("Chiaki.window.", "testWindow."))

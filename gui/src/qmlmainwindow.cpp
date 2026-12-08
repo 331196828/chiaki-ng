@@ -7779,8 +7779,28 @@ bool QmlMainWindow::event(QEvent *event)
     if (has_position) {
         inside_window = QRectF(0, 0, width(), height()).contains(position);
         auto *controls = quick_item ? quick_item->property("bridgeControls").value<QQuickItem *>() : nullptr;
-        if (controls && controls->isVisible())
-            hit_bridge_controls = controls->contains(controls->mapFromScene(position));
+        if (controls && controls->isVisible()) {
+            auto local_position = controls->mapFromScene(position);
+            if (controls->contains(local_position)) {
+                auto *item = controls;
+                while (auto *child = item->childAt(local_position.x(), local_position.y())) {
+                    // childAt can return the Pane background ahead of its content despite its lower z.
+                    if (item == controls && child == controls->property("background").value<QQuickItem *>()) {
+                        child = controls->property("contentItem").value<QQuickItem *>();
+                        if (!child || !child->isVisible() || !child->contains(child->mapFromScene(position)))
+                            break;
+                    }
+                    item = child;
+                    local_position = item->mapFromScene(position);
+                }
+                for (; item != controls; item = item->parentItem()) {
+                    if (item->isEnabled() && item->objectName() == QStringLiteral("veyraBridgeControl")) {
+                        hit_bridge_controls = true;
+                        break;
+                    }
+                }
+            }
+        }
     }
     // Presses on bridge controls stay in QML.
     const bool bridge_control_press = gate_press && hit_bridge_controls;
