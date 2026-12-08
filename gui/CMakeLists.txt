@@ -177,4 +177,8 @@ if(CHIAKI_ENABLE_TESTS)
     target_include_directories(chiaki-bridge-tests PRIVATE include)
     target_link_libraries(chiaki-bridge-tests Qt::Core)
     add_test(NAME bridge-controller-selection COMMAND chiaki-bridge-tests)
+
+    add_executable(chiaki-trigger-rumble-tests tests/triggerrumble.cpp)
+    target_include_directories(chiaki-trigger-rumble-tests PRIVATE include)
+    add_test(NAME trigger-rumble-mapping COMMAND chiaki-trigger-rumble-tests)
 endif()
