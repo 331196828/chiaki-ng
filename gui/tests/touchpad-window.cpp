@@ -373,20 +373,32 @@ int main(int argc, char **argv)
     QQmlComponent fixture(&engine);
     fixture.setData(R"qml(
 import QtQuick
+import QtQuick.Layouts
 import QtQuick.Controls
+import QtQuick.Controls.Material
 Item {
     width: 1000; height: 500
     /* CURRENT_BRIDGE_CONTROLS */
+    QtObject {
+        id: testChiaki
+        property var controllers: []
+        property QtObject settings: QtObject {
+            property bool veyraBridgeEnabled: true
+            property bool veyraAutoReconnect: false
+        }
+        property QtObject session: QtObject {
+            property bool connected: true
+            property string bridgeInputStatus: ""
+        }
+    }
     StackView {
         id: stack
         anchors.fill: parent
         initialItem: Item {
-            property alias bridgeControls: panel
-            Item {
-                id: panel
-                objectName: "veyraBridgeControls"
-                x: 400; y: 150; width: 200; height: 200
-            }
+            id: view
+            property bool sessionError: false
+            property alias bridgeControls: bridgeControlsPane
+            /* BRIDGE_PANE */
         }
     }
 }
@@ -399,19 +411,41 @@ Item {
     assert(root);
     window.quick_item = qobject_cast<QQuickItem *>(root.get());
     assert(!window.quick_window->findChild<QQuickItem *>("veyraBridgeControls"));
+    auto *panel = root->property("bridgeControls").value<QQuickItem *>();
+    assert(panel);
+    const auto blank = panel->mapToScene(QPointF(panel->property("leftPadding").toReal() / 2,
+                                                panel->height() / 2)).toPoint();
+    assert(panel->contains(panel->mapFromScene(blank)));
+    const auto panel_items = panel->findChildren<QQuickItem *>();
+    const auto ps_button = std::find_if(panel_items.cbegin(), panel_items.cend(), [](const QQuickItem *item) {
+        return item->metaObject()->indexOfSignal("clicked()") >= 0 &&
+            item->property("text").toString() == QStringLiteral("PS 键");
+    });
+    assert(ps_button != panel_items.cend());
+    const auto button = (*ps_button)->mapToScene((*ps_button)->boundingRect().center()).toPoint();
+
+    const int before_blank_qml_events = window.quick_window->pointer_events;
+    QTest::touchEvent(&window, device).press(0, blank).commit();
+    expect_touch(bridge, static_cast<int>(blank.x() * bridge.PS_TOUCHPAD_MAX_X / window.width()));
+    QTest::touchEvent(&window, device).release(0, blank).commit();
+    expect_released(bridge);
+    assert(window.quick_window->pointer_events == before_blank_qml_events);
+    qInfo("PASS a touch in the bridge pane padding creates a PS5 contact");
+
     const auto before_panel = sender.history_seq_num;
     const int qml_events = window.quick_window->pointer_events;
-    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, moved);
+    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, button);
     assert(sender.history_seq_num == before_panel);
     assert(window.quick_window->pointer_events == qml_events + 2);
-    send_mouse(window, QEvent::MouseButtonPress, moved, Qt::MouseEventSynthesizedBySystem);
-    send_mouse(window, QEvent::MouseButtonRelease, moved, Qt::MouseEventSynthesizedBySystem);
+    send_mouse(window, QEvent::MouseButtonPress, button, Qt::MouseEventSynthesizedBySystem);
+    send_mouse(window, QEvent::MouseButtonRelease, button, Qt::MouseEventSynthesizedBySystem);
     assert(sender.history_seq_num == before_panel);
     assert(window.quick_window->pointer_events == qml_events + 4);
-    qInfo("PASS native and synthesized panel presses reach QML without creating a PS5 touch");
+    qInfo("PASS native and synthesized PS button presses reach QML without creating a PS5 touch");
 
+    QTest::mouseMove(&window, button);
     assert(window.cursor().shape() == Qt::ArrowCursor);
-    QTest::mouseMove(&window, start);
+    QTest::mouseMove(&window, blank);
     assert(!window.has_video && window.cursor().shape() == Qt::BlankCursor);
     window.grabInput(&grab_owner, nullptr);
     assert(window.cursor().shape() == Qt::ArrowCursor);
@@ -422,8 +456,10 @@ Item {
     window.settings_storage.hide_cursor = false;
     QTest::mouseMove(&window, start);
     assert(window.cursor().shape() == Qt::ArrowCursor);
-    qInfo("PASS bridge cursor follows the panel, input grabs and the hide-cursor setting without video");
+    qInfo("PASS bridge cursor follows the button, input grabs and the hide-cursor setting without video");
 
+    window.quick_item = nullptr;
+    root.reset();
     check_overlay_grabs(window, engine);
 
     StreamSession regular(false);
@@ -454,7 +490,12 @@ Item {
     assert(entries.contains("input=native_pointer cursor=ArrowCursor"));
     assert(entries.contains("touchpad event=MouseButtonPress decision=suppressed reason=duplicate_touch_mouse"));
     assert(entries.contains("touchpad event=MouseButtonPress decision=ignored reason=synthesized_mouse"));
-    assert(entries.contains("touchpad_handled=0 route=bridge_controls"));
+    assert(entries.contains(QStringLiteral("pointer event=TouchBegin pos=%1,%2 source=n/a inside_window=1 bridge_controls=0"
+                            " grab_input=0 bridge_session=1 touchpad_handled=1 route=session_handler")
+                            .arg(blank.x()).arg(blank.y()).toUtf8()));
+    assert(entries.contains(QStringLiteral("pointer event=MouseButtonPress pos=%1,%2 source=0 inside_window=1 bridge_controls=1"
+                            " grab_input=0 bridge_session=1 touchpad_handled=0 route=bridge_controls")
+                            .arg(button.x()).arg(button.y()).toUtf8()));
     assert(entries.contains("touchpad_handled=0 route=input_grabbed"));
     assert(entries.contains("bridge_feedback touch_active=1 pointer_touch_active=1 input_block="));
     assert(entries.contains("bridge_feedback touch_active=0 pointer_touch_active=0 input_block="));
