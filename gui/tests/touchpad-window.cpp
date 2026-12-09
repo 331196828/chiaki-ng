@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
 // Built by check-touchpad.py using the window and session methods under test.
 #include <QGuiApplication>
+#include <QCursor>
 #include <QDir>
 #include <QFile>
 #include <QLineF>
@@ -10,13 +11,16 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QQmlComponent>
+#include <QQmlContext>
 #include <QQmlEngine>
+#include <QQmlProperty>
 #include <QTest>
 #include <QTimer>
 #include <algorithm>
 #include <cassert>
 #include <iterator>
 #include <memory>
+#include <optional>
 
 #include "bridgecontrollerselection.h"
 #include <chiaki/session.h>
@@ -124,6 +128,9 @@ public:
 
 class QmlMainWindow : public QWindow
 {
+    Q_OBJECT
+    Q_PROPERTY(bool bridgeControlsShown READ bridgeControlsShown NOTIFY bridgeControlsShownChanged)
+
 public:
     struct Settings {
         bool hide_cursor = true;
@@ -143,8 +150,13 @@ public:
     void normalTime() { ++fullscreen_toggles; }
     void grabInput(QObject *owner, QQuickItem *focus_item);
     void releaseInput(QObject *owner);
-    void updateBridgeCursor(bool over_controls);
+    bool bridgeControlsShown() const { return bridge_controls_shown; }
+    Q_INVOKABLE void recenterBridgeCursor(const QString &reason);
+    /* BRIDGE_POINTER_METHODS */
     bool event(QEvent *event) override;
+
+signals:
+    void bridgeControlsShownChanged();
 };
 
 /* IMPLEMENTATIONS */
@@ -257,6 +269,7 @@ int main(int argc, char **argv)
     trace.write("earlier run\n");
     trace.close();
     QmlMainWindow window;
+    window.initBridgePointerUi();
     window.resize(1000, 500);
     window.show();
     application.processEvents();
@@ -370,6 +383,7 @@ int main(int argc, char **argv)
     qInfo("PASS system- and Qt-synthesized mouse taps start an immediate bridge touch");
 
     QQmlEngine engine;
+    engine.rootContext()->setContextProperty("testBridgeWindow", &window);
     QQmlComponent fixture(&engine);
     fixture.setData(R"qml(
 import QtQuick
@@ -379,9 +393,13 @@ import QtQuick.Controls.Material
 Item {
     width: 1000; height: 500
     /* CURRENT_BRIDGE_CONTROLS */
+    property alias psClicks: testChiaki.psClicks
     QtObject {
         id: testChiaki
+        property var window: testBridgeWindow
         property var controllers: []
+        property int psClicks: 0
+        function sessionGoHome() { psClicks++ }
         property QtObject settings: QtObject {
             property bool veyraBridgeEnabled: true
             property bool veyraAutoReconnect: false
@@ -458,12 +476,87 @@ Item {
     assert(window.cursor().shape() == Qt::ArrowCursor);
     qInfo("PASS bridge cursor follows the button, input grabs and the hide-cursor setting without video");
 
+    const QPoint center(window.width() / 2, window.height() / 2);
+    assert(QQmlProperty::write(panel, "anchors.verticalCenterOffset", center.y() - button.y()));
+    assert((*ps_button)->contains((*ps_button)->mapFromScene(center)));
+    assert(QTest::qWaitForWindowActive(&window));
+    QCursor::setPos(window.mapToGlobal(start));
+    window.resetBridgePointerUi();
+    assert(window.bridge_controls_timer.interval() == 4000);
+    assert(window.bridgeControlsShown() && panel->isEnabled());
+    assert(QCursor::pos() == window.mapToGlobal(center));
+    assert(window.cursor().shape() == Qt::BlankCursor);
+    const int before_parked_click = window.quick_window->pointer_events;
+    send_mouse(window, QEvent::MouseButtonPress, center, Qt::MouseEventSynthesizedBySystem);
+    expect_touch(bridge, 959);
+    send_mouse(window, QEvent::MouseButtonRelease, center, Qt::MouseEventSynthesizedBySystem);
+    expect_released(bridge);
+    assert(window.quick_window->pointer_events == before_parked_click);
+
+    QTest::touchEvent(&window, device).press(0, center).commit();
+    expect_released(bridge);
+    QTest::touchEvent(&window, device).release(0, center).commit();
+    assert(window.quick_window->pointer_events > before_parked_click);
+    qInfo("PASS startup parks the cursor and routes a relative mouse tap to the touchpad while a direct touch can reach the visible control");
+
+    QCursor::setPos(window.mapToGlobal(start));
+    QTest::mouseMove(&window, start);
+    assert(window.cursor().shape() == Qt::ArrowCursor);
+    assert(QMetaObject::invokeMethod(*ps_button, "clicked"));
+    assert(root->property("psClicks").toInt() == 1);
+    assert(QCursor::pos() == window.mapToGlobal(center));
+    assert(window.cursor().shape() == Qt::BlankCursor);
+    qInfo("PASS completing a bridge button click recenters the cursor and runs the original action");
+
+    QTest::qWait(4100);
+    assert(!window.bridgeControlsShown() && !panel->isEnabled());
+    QTest::touchEvent(&window, device).press(0, center).commit();
+    expect_touch(bridge, 959);
+    QTest::touchEvent(&window, device).release(0, center).commit();
+    expect_released(bridge);
+    QTest::qWait(200);
+    assert(!panel->isVisible());
+    QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, center);
+    expect_touch(bridge, 959);
+    QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, center);
+    expect_released(bridge);
+    QTest::mouseMove(&window, QPoint(500, 100));
+    assert(!window.bridgeControlsShown());
+    QTest::mouseMove(&window, QPoint(500, 10));
+    assert(window.bridgeControlsShown() && panel->isEnabled());
+    QTest::qWait(220);
+    assert(panel->isVisible());
+    const auto before_revealed_click = sender.history_seq_num;
+    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, center);
+    assert(sender.history_seq_num == before_revealed_click);
+    qInfo("PASS the idle pane fades without intercepting touch or mouse presses and a top-edge move restores the controls");
+
+    QEvent activate(QEvent::WindowActivate);
+    QCoreApplication::sendEvent(&window, &activate);
+    QFocusEvent focus_in(QEvent::FocusIn);
+    QCoreApplication::sendEvent(&window, &focus_in);
+    const QPoint outside_panel(150, 250);
+    QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, outside_panel);
+    expect_touch(bridge, 287);
+    QFocusEvent focus_out(QEvent::FocusOut);
+    QCoreApplication::sendEvent(&window, &focus_out);
+    expect_released(bridge);
+    QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, outside_panel);
+    QEvent deactivate(QEvent::WindowDeactivate);
+    QCoreApplication::sendEvent(&window, &deactivate);
+    qInfo("PASS bridge focus loss clears a touchpad gesture");
+
     window.quick_item = nullptr;
     root.reset();
     check_overlay_grabs(window, engine);
 
     StreamSession regular(false);
     window.session = &regular;
+    QCursor::setPos(window.mapToGlobal(start));
+    window.resetBridgePointerUi();
+    window.recenterBridgeCursor(QStringLiteral("ordinary_session"));
+    assert(QCursor::pos() == window.mapToGlobal(start));
+    assert(!window.bridge_controls_timer.isActive());
     send_mouse(window, QEvent::MouseButtonPress, start, Qt::MouseEventSynthesizedBySystem);
     expect_released(regular);
     send_mouse(window, QEvent::MouseButtonRelease, start, Qt::MouseEventSynthesizedBySystem);
@@ -499,5 +592,15 @@ Item {
     assert(entries.contains("touchpad_handled=0 route=input_grabbed"));
     assert(entries.contains("bridge_feedback touch_active=1 pointer_touch_active=1 input_block="));
     assert(entries.contains("bridge_feedback touch_active=0 pointer_touch_active=0 input_block="));
+    assert(entries.contains("bridge_controls state=shown reason=session_start"));
+    assert(entries.contains("bridge_controls state=hidden reason=pointer_idle"));
+    assert(entries.contains("bridge_controls state=shown reason=pointer_at_top"));
+    assert(entries.contains("bridge_cursor action=recenter reason=session_start"));
+    assert(entries.contains("bridge_cursor action=recenter reason=ps_button"));
+    assert(!entries.contains("reason=ordinary_session"));
+    for (const auto *focus_event : {"WindowActivate", "WindowDeactivate", "FocusIn", "FocusOut"})
+        assert(entries.contains(QByteArray("bridge_window event=") + focus_event + " active="));
     qInfo("PASS diagnostic file appends pointer source, routing, touchpad decisions and bridge feedback");
 }
+
+#include "touchpad.moc"

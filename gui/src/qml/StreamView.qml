@@ -16,7 +16,12 @@ Item {
     Pane {
         id: bridgeControlsPane
         objectName: "veyraBridgeControls"
-        visible: Chiaki.settings.veyraBridgeEnabled
+        readonly property bool controlPressed: bridgePsButton.pressed || bridgeReconnectCheckBox.pressed
+            || bridgeTrayButton.pressed || bridgeBackgroundButton.pressed || bridgeStopButton.pressed
+        enabled: Chiaki.window.bridgeControlsShown
+        visible: Chiaki.settings.veyraBridgeEnabled && opacity > 0
+        opacity: Chiaki.window.bridgeControlsShown ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
         anchors.centerIn: parent
         z: 100
         padding: 24
@@ -52,21 +57,68 @@ Item {
                 Label { text: "手柄输入状态"; color: "#b8bcc2"; font.pixelSize: 16 }
                 Label { text: Chiaki.session ? Chiaki.session.bridgeInputStatus : "未连接"; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; font.bold: true; font.pixelSize: 16 }
             }
-            Button { objectName: "veyraBridgeControl"; text: "PS 键"; Layout.fillWidth: true; Layout.preferredHeight: 48; Material.background: Material.accent; enabled: !!Chiaki.session; onClicked: Chiaki.sessionGoHome() }
+            Button {
+                id: bridgePsButton
+                objectName: "veyraBridgeControl"
+                text: "PS 键"
+                Layout.fillWidth: true
+                Layout.preferredHeight: 48
+                Material.background: Material.accent
+                enabled: !!Chiaki.session
+                onClicked: {
+                    Chiaki.window.recenterBridgeCursor("ps_button")
+                    Chiaki.sessionGoHome()
+                }
+            }
             Label { text: "后台运行已启用；音视频由 Veyra 和采集卡提供。"; color: "#b8bcc2"; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
             CheckBox {
+                id: bridgeReconnectCheckBox
                 objectName: "veyraBridgeControl"
                 text: "自动重连（局域网）"
                 Layout.minimumHeight: 44
                 checked: Chiaki.settings.veyraAutoReconnect
                 onToggled: Chiaki.settings.veyraAutoReconnect = checked
+                onClicked: Chiaki.window.recenterBridgeCursor("auto_reconnect")
             }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
-                Button { objectName: "veyraBridgeControl"; text: "最小化到系统托盘"; Layout.fillWidth: true; Layout.preferredHeight: 44; flat: true; onClicked: Chiaki.minimizeBridgeToTray() }
-                Button { objectName: "veyraBridgeControl"; text: "后台运行（最小化）"; Layout.fillWidth: true; Layout.preferredHeight: 44; flat: true; onClicked: Chiaki.window.showMinimized() }
-                Button { objectName: "veyraBridgeControl"; text: "停止桥接"; Layout.fillWidth: true; Layout.preferredHeight: 44; flat: true; onClicked: Chiaki.stopSession(false) }
+                Button {
+                    id: bridgeTrayButton
+                    objectName: "veyraBridgeControl"
+                    text: "最小化到系统托盘"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 44
+                    flat: true
+                    onClicked: {
+                        Chiaki.window.recenterBridgeCursor("minimize_to_tray")
+                        Chiaki.minimizeBridgeToTray()
+                    }
+                }
+                Button {
+                    id: bridgeBackgroundButton
+                    objectName: "veyraBridgeControl"
+                    text: "后台运行（最小化）"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 44
+                    flat: true
+                    onClicked: {
+                        Chiaki.window.recenterBridgeCursor("minimize_to_background")
+                        Chiaki.window.showMinimized()
+                    }
+                }
+                Button {
+                    id: bridgeStopButton
+                    objectName: "veyraBridgeControl"
+                    text: "停止桥接"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 44
+                    flat: true
+                    onClicked: {
+                        Chiaki.window.recenterBridgeCursor("stop_bridge")
+                        Chiaki.stopSession(false)
+                    }
+                }
             }
         }
     }
@@ -78,7 +130,7 @@ Item {
         anchors.bottomMargin: 12
         font.pixelSize: 16
         color: "#d2d5da"
-        text: "轻点面板外的空白区域可按下 PS 触控板"
+        text: Chiaki.window.bridgeControlsShown ? "轻点面板外的空白区域可按下 PS 触控板" : "轻点屏幕可按下 PS 触控板，移动指针到窗口顶部可显示桥接面板"
     }
 
     readonly property var hostWindow: view.Window.window

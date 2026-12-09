@@ -9,8 +9,10 @@
 #include <QQuickWindow>
 #include <QLoggingCategory>
 #include <QPointer>
+#include <QTimer>
 #include <deque>
 #include <atomic>
+#include <optional>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -68,6 +70,7 @@ class QmlMainWindow : public QWindow
     Q_PROPERTY(int runtimeRendererBackend READ runtimeRendererBackend CONSTANT)
     Q_PROPERTY(double queueDepthAverage READ queueDepthAverage NOTIFY queueDepthAverageChanged)
     Q_PROPERTY(double pendingFrameAge READ pendingFrameAge NOTIFY pendingFrameAgeChanged)
+    Q_PROPERTY(bool bridgeControlsShown READ bridgeControlsShown NOTIFY bridgeControlsShownChanged)
 
 public:
     enum class UpdateRequestReason {
@@ -149,6 +152,8 @@ public:
 
     Q_INVOKABLE void grabInput(QObject *owner, QQuickItem *focus_item);
     Q_INVOKABLE void releaseInput(QObject *owner);
+    bool bridgeControlsShown() const { return bridge_controls_shown; }
+    Q_INVOKABLE void recenterBridgeCursor(const QString &reason);
     Q_INVOKABLE void requestOverlayUpdate();
     Q_INVOKABLE void setOverlayInteractionActive(bool active);
     Q_INVOKABLE void setStatsOverlayActive(bool active);
@@ -183,6 +188,7 @@ signals:
     void pendingFrameAgeChanged();
     void loadingTransitionCompleteChanged();
     void statsOverlayActiveChanged();
+    void bridgeControlsShownChanged();
 
 private:
     friend class BufferedPlaybackPacerThread;
@@ -207,6 +213,10 @@ private:
     void scheduleRenderIfBacklog(UpdateRequestReason reason = UpdateRequestReason::PendingFrame);
     void handleBufferedPlaybackWake(qint64 timer_fire_us);
     void completeStartupVideoVisibility(quint64 generation);
+    void initBridgePointerUi();
+    void resetBridgePointerUi();
+    QQuickItem *bridgeControls() const;
+    void setBridgeControlsShown(bool shown, const char *reason);
     void updateBridgeCursor(bool over_controls);
     bool throttleFramePresentation(double interval_s);
     void handleDeferredPresentWake(qint64 timer_fire_us);
@@ -321,6 +331,11 @@ private:
         QMetaObject::Connection destroyed;
     };
     QList<InputGrab> input_grabs;
+    QTimer bridge_controls_timer;
+    bool bridge_controls_shown = true;
+    bool bridge_control_touch_active = false;
+    bool bridge_cursor_start_pending = false;
+    std::optional<QPoint> bridge_cursor_anchor;
     int dropped_frames = 0;
     bool is_window_adjustable = false;
     bool is_stream_window_adjustable = false;

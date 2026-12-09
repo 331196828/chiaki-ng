@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
 """Run the offscreen touchpad checks on Linux without linking the GUI.
 
-Requires Qt 6 Quick, Test and the QtQuick Layouts and Controls/Material QML modules.
+Requires Qt 6 Quick, Test, moc and the QtQuick Layouts and Controls/Material QML modules.
 Run with: python3 gui/tests/check-touchpad.py <configured CMake build directory>
 """
 
@@ -45,6 +45,8 @@ def main():
         header, "\t\tChiakiControllerState long_press_state;", "\t\tQMap<int, uint8_t> touch_tracker;"))
     tests = tests.replace("/* INPUT_GRAB_FIELDS */", between(
         window_header, "    struct InputGrab {", "    int dropped_frames"))
+    tests = tests.replace("/* BRIDGE_POINTER_METHODS */", between(
+        window_header, "    void initBridgePointerUi();", "    bool throttleFramePresentation"))
     timer = between(session, "\tchiaki_controller_state_set_idle(&long_press_state);", "\ttouch_tracker=")
     tests = tests.replace("/* TOUCHPAD_TIMER */", timer.replace("connect_info.settings->GetTouchpadLongPressMs()", "400"))
     tests = tests.replace("/* IMPLEMENTATIONS */", implementations)
@@ -65,6 +67,9 @@ def main():
     includes = [f"-I{path}" for path in (lib / "include", build / "lib/include", gui / "include")]
     qt = shlex.split(subprocess.check_output(
         ["pkg-config", "--cflags", "--libs", "Qt6Quick", "Qt6Test"], text=True))
+    qt_libexec = subprocess.check_output(
+        ["pkg-config", "--variable=libexecdir", "Qt6Core"], text=True).strip()
+    moc = os.environ.get("QT_MOC", str(Path(qt_libexec) / "moc"))
     with tempfile.TemporaryDirectory(prefix="chiaki-touchpad-") as directory:
         directory = Path(directory)
         objects = []
@@ -75,6 +80,7 @@ def main():
             objects.append(obj)
         src = directory / "touchpad.cpp"
         src.write_text(tests)
+        subprocess.run([moc, src, "-o", directory / "touchpad.moc"], check=True)
         binary = directory / "touchpad"
         subprocess.run([os.environ.get("CXX", "c++"), "-fPIC", "-std=c++17", '-DCHIAKI_VERSION="test"',
                         *includes, src, gui / "src/sessionlog.cpp",
