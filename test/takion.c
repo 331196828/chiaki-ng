@@ -5,6 +5,7 @@
 #include <chiaki/takion.h>
 #include <chiaki/seqnum.h>
 #include <chiaki/base64.h>
+#include <chiaki/session.h>
 
 #define CHIAKI_UNIT_TEST
 #include "../lib/src/takionsendbuffer.c"
@@ -326,6 +327,25 @@ static MunitResult test_takion_send_after_receive_error(const MunitParameter par
 #endif
 }
 
+static MunitResult test_feedback_history_send_error(const MunitParameter params[], void *user)
+{
+	ChiakiTakion takion = { 0 };
+	takion.log = get_test_log();
+	takion.sock = CHIAKI_INVALID_SOCKET;
+	munit_assert_int(chiaki_mutex_init(&takion.gkcrypt_local_mutex, true), ==, CHIAKI_ERR_SUCCESS);
+	uint8_t handshake_key[CHIAKI_HANDSHAKE_KEY_SIZE] = { 0 };
+	uint8_t secret[CHIAKI_ECDH_SECRET_SIZE] = { 0 };
+	takion.gkcrypt_local = chiaki_gkcrypt_new(takion.log, 0, 2, handshake_key, secret);
+	munit_assert_not_null(takion.gkcrypt_local);
+
+	uint8_t click[] = { 0x80, 0xb1 };
+	ChiakiErrorCode result = chiaki_takion_send_feedback_history(&takion, 1, 1, click, sizeof(click));
+	chiaki_gkcrypt_free(takion.gkcrypt_local);
+	chiaki_mutex_fini(&takion.gkcrypt_local_mutex);
+	munit_assert_int(result, ==, CHIAKI_ERR_NETWORK);
+	return MUNIT_OK;
+}
+
 MunitTest tests_takion[] = {
 	{
 		"/av_packet_parse",
@@ -362,6 +382,14 @@ MunitTest tests_takion[] = {
 	{
 		"/format_congestion",
 		test_takion_format_congestion,
+		NULL,
+		NULL,
+		MUNIT_TEST_OPTION_NONE,
+		NULL
+	},
+	{
+		"/feedback_history_send_error",
+		test_feedback_history_send_error,
 		NULL,
 		NULL,
 		MUNIT_TEST_OPTION_NONE,

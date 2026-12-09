@@ -15,11 +15,15 @@
 extern "C" {
 #endif
 
+typedef void (*ChiakiFeedbackHistorySendCb)(ChiakiSeqNum16 seq, uint8_t event_count,
+		const uint8_t *payload, size_t payload_size, ChiakiErrorCode result);
+
 typedef struct chiaki_feedback_sender_t
 {
 	ChiakiLog *log;
 	ChiakiTakion *takion;
 	ChiakiThread thread;
+	ChiakiFeedbackHistorySendCb history_send_cb;
 
 	ChiakiSeqNum16 state_seq_num;
 
@@ -51,6 +55,8 @@ typedef struct chiaki_feedback_sender_t
 } ChiakiFeedbackSender;
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_init(ChiakiFeedbackSender *feedback_sender, ChiakiTakion *takion);
+ChiakiErrorCode chiaki_feedback_sender_init_with_callback(ChiakiFeedbackSender *feedback_sender, ChiakiTakion *takion,
+		ChiakiFeedbackHistorySendCb history_send_cb);
 CHIAKI_EXPORT void chiaki_feedback_sender_fini(ChiakiFeedbackSender *feedback_sender);
 CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_set_controller_state(ChiakiFeedbackSender *feedback_sender, ChiakiControllerState *state);
 

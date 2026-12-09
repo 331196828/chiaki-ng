@@ -35,8 +35,15 @@ static void feedback_sender_record_history(ChiakiFeedbackSender *feedback_sender
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_init(ChiakiFeedbackSender *feedback_sender, ChiakiTakion *takion)
 {
+	return chiaki_feedback_sender_init_with_callback(feedback_sender, takion, NULL);
+}
+
+ChiakiErrorCode chiaki_feedback_sender_init_with_callback(ChiakiFeedbackSender *feedback_sender, ChiakiTakion *takion,
+		ChiakiFeedbackHistorySendCb history_send_cb)
+{
 	feedback_sender->log = takion->log;
 	feedback_sender->takion = takion;
+	feedback_sender->history_send_cb = history_send_cb;
 
 	chiaki_controller_state_set_idle(&feedback_sender->controller_state_prev);
 	chiaki_controller_state_set_idle(&feedback_sender->controller_state_history_prev);
@@ -166,9 +173,11 @@ static void feedback_sender_send_state(ChiakiFeedbackSender *feedback_sender, co
 
 static void feedback_sender_send_history_packet(ChiakiFeedbackSender *feedback_sender, ChiakiSeqNum16 seq_num, uint8_t event_count, const uint8_t *buf, size_t buf_size)
 {
-	//CHIAKI_LOGD(feedback_sender->log, "Feedback History:");
-	//chiaki_log_hexdump(feedback_sender->log, CHIAKI_LOG_DEBUG, buf, buf_size);
-	chiaki_takion_send_feedback_history(feedback_sender->takion, seq_num, event_count, (uint8_t *)buf, buf_size);
+	ChiakiErrorCode err = chiaki_takion_send_feedback_history(feedback_sender->takion, seq_num, event_count, (uint8_t *)buf, buf_size);
+	if(err != CHIAKI_ERR_SUCCESS)
+		CHIAKI_LOGE(feedback_sender->log, "Feedback history seq=%u send failed: %s", (unsigned)seq_num, chiaki_error_string(err));
+	if(feedback_sender->history_send_cb)
+		feedback_sender->history_send_cb(seq_num, event_count, buf, buf_size, err);
 }
 
 static void feedback_sender_flush_history_locked(ChiakiFeedbackSender *feedback_sender)

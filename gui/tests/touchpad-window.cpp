@@ -10,6 +10,7 @@
 #include <QPointer>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QQueue>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -78,7 +79,7 @@ public:
     bool IsVeyraBridge() const { return veyra_bridge; }
     ChiakiLog *GetChiakiLog() { return &log; }
     void BridgeInputStatusChanged() {}
-    void BlockInput(bool block) { input_block = block ? 1 : 2; SendFeedbackState(); }
+    void BlockInput(bool block);
     void HandleMouseMoveEvent(QMouseEvent *, qreal, qreal) { ++legacy_mouse_events; }
     void HandleMousePressEvent(QMouseEvent *) { ++legacy_mouse_events; }
     void HandleMouseReleaseEvent(QMouseEvent *) { ++legacy_mouse_events; }
@@ -87,6 +88,14 @@ public:
     void StartTouchpadPress();
     void StopTouchpadPress();
     void CancelTouchpadPress();
+    bool SuppressBridgeTouchpadMouse(QMouseEvent *);
+    bool HandleBridgeTouchpadPointerEvent(QEvent *, qreal, qreal);
+    QPoint BridgeTouchpadPosition(const QPointF &) const;
+    void BeginBridgeTouchpadContact(int, const QPointF &);
+    void MoveBridgeTouchpadContact(int, const QPointF &);
+    void ReleaseBridgeTouchpadContact(int);
+    void StartQueuedBridgeTouchpadTap();
+    void AdvanceBridgeTouchpadTap();
     bool HandleTouchpadPointerEvent(QEvent *, qreal, qreal, bool);
     void SendFeedbackState();
 
@@ -180,10 +189,10 @@ const uint8_t *history_event(StreamSession &session, size_t offset)
     return sender.history_packets[index]; // The newest event is first in each packet.
 }
 
-void expect_touch(StreamSession &session, int x, uint32_t other_buttons = 0)
+void expect_touch(StreamSession &session, int x, uint32_t buttons = 0)
 {
     const auto &state = session.session.controller_state;
-    assert(state.buttons == (other_buttons | CHIAKI_CONTROLLER_BUTTON_TOUCHPAD));
+    assert(state.buttons == buttons);
     assert(state.touches[0].id >= 0 && state.touches[1].id == -1);
     assert(state.touches[0].x == x && state.touches[0].y == 539);
 }
@@ -194,6 +203,13 @@ void expect_released(StreamSession &session, uint32_t other_buttons = 0)
     assert(state.buttons == other_buttons);
     assert(state.touches[0].id == -1 && state.touches[1].id == -1);
     assert(!session.long_press_timer.isActive());
+}
+
+void expect_tap_finished(StreamSession &session, int x)
+{
+    expect_touch(session, x, CHIAKI_CONTROLLER_BUTTON_TOUCHPAD);
+    assert(QTest::qWaitFor([&] { return !session.bridge_tap_timer.isActive(); }, 500));
+    expect_released(session);
 }
 
 void check_overlay_grabs(QmlMainWindow &window, QQmlEngine &engine)
@@ -255,7 +271,7 @@ Item {
     QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, start);
     expect_touch(*window.session, 479);
     QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, start);
-    expect_released(*window.session);
+    expect_tap_finished(*window.session, 479);
     qInfo("PASS clearing an error restores desktop touchpad input");
 }
 
@@ -280,20 +296,19 @@ int main(int argc, char **argv)
     chiaki_controller_state_set_idle(&xbox.state);
     xbox.state.buttons = CHIAKI_CONTROLLER_BUTTON_OPTIONS;
     bridge.controllers.insert(xbox.GetDeviceID(), &xbox);
-    bridge.SendFeedbackState();
+    bridge.BlockInput(false);
+    assert(bridge.input_block == 0);
     QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, start);
     expect_touch(bridge, 479, xbox.state.buttons);
     assert(!bridge.long_press_timer.isActive());
     assert(history_event(bridge, 1)[0] == 0xd0);
-    assert(history_event(bridge, 2)[1] == 0xb1);
     QTest::mouseMove(&window, moved);
     expect_touch(bridge, 959, xbox.state.buttons);
-    assert(history_event(bridge, 3)[0] == 0xd0);
-    assert(history_event(bridge, 3)[2] == (959 >> 4));
+    assert(history_event(bridge, 2)[0] == 0xd0);
+    assert(history_event(bridge, 2)[2] == (959 >> 4));
     QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, moved);
     expect_released(bridge, xbox.state.buttons);
-    assert(history_event(bridge, 4)[1] == 0x91);
-    assert(history_event(bridge, 5)[0] == 0xc0);
+    assert(history_event(bridge, 3)[0] == 0xc0);
     assert(window.quick_window->pointer_events == 0);
     qInfo("PASS desktop mouse sends immediate touch, drag and release history with OPTIONS preserved");
 
@@ -303,7 +318,7 @@ int main(int argc, char **argv)
     QCoreApplication::sendEvent(&window, &dbl_click);
     expect_touch(bridge, 479);
     QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, start);
-    expect_released(bridge);
+    expect_tap_finished(bridge, 479);
     assert(window.fullscreen_toggles == 0);
     qInfo("PASS bridge double-click starts a touch without a selected controller");
 
@@ -324,19 +339,102 @@ int main(int argc, char **argv)
     const auto after_touch = sender.history_seq_num;
     send_mouse(window, QEvent::MouseButtonRelease, moved, Qt::MouseEventSynthesizedByQt);
     assert(sender.history_seq_num == after_touch);
+    send_mouse(window, QEvent::MouseButtonPress, start, Qt::MouseEventSynthesizedBySystem);
+    send_mouse(window, QEvent::MouseButtonRelease, start, Qt::MouseEventSynthesizedBySystem);
+    assert(sender.history_seq_num == after_touch);
     assert(window.quick_window->pointer_events == before_touch_qml_events);
     qInfo("PASS real touch and its synthesized press, drag and release produce one gesture");
 
     QTest::touchEvent(&window, device).press(0, start).commit();
     expect_touch(bridge, 479);
-    QTest::touchEvent(&window, device).release(0, start).commit();
-    expect_released(bridge);
+    QTest::qWait(92);
+    const QPoint tap_end = start + QPoint(21, 0);
+    const size_t tap_offset = sender.history_packet_len;
+    QElapsedTimer click_length;
+    click_length.start();
+    QTest::touchEvent(&window, device).release(0, tap_end).commit();
+    assert(history_event(bridge, tap_offset)[0] == 0xd0);
+    assert(history_event(bridge, tap_offset + 1)[1] == 0xb1);
     const auto before_delayed_click = sender.history_seq_num;
     send_mouse(window, QEvent::MouseButtonPress, start, Qt::MouseEventSynthesizedBySystem);
     send_mouse(window, QEvent::MouseButtonRelease, start, Qt::MouseEventSynthesizedBySystem);
     assert(sender.history_seq_num == before_delayed_click);
     assert(window.quick_window->pointer_events == before_touch_qml_events);
-    qInfo("PASS a synthesized click delivered after TouchEnd does not repeat the tap");
+    expect_touch(bridge, 520, CHIAKI_CONTROLLER_BUTTON_TOUCHPAD);
+    assert(QTest::qWaitFor([&] {
+        return !(bridge.session.controller_state.buttons & CHIAKI_CONTROLLER_BUTTON_TOUCHPAD);
+    }, 500));
+    assert(click_length.elapsed() >= 100);
+    expect_released(bridge);
+    assert(history_event(bridge, tap_offset + 2)[1] == 0x91);
+    assert(history_event(bridge, tap_offset + 3)[0] == 0xc0);
+    assert(QTest::qWaitFor([&] { return !bridge.bridge_tap_timer.isActive(); }, 500));
+    qInfo("PASS a 92 ms touch with slight drift holds the click for 100 ms and suppresses the compatibility click");
+
+    QTest::touchEvent(&window, device).press(0, start).commit();
+    expect_touch(bridge, 479);
+    QTest::qWait(430);
+    expect_touch(bridge, 479, CHIAKI_CONTROLLER_BUTTON_TOUCHPAD);
+    QTest::qWait(120);
+    expect_touch(bridge, 479, CHIAKI_CONTROLLER_BUTTON_TOUCHPAD);
+    QTest::touchEvent(&window, device).move(0, moved).commit();
+    expect_touch(bridge, 959, CHIAKI_CONTROLLER_BUTTON_TOUCHPAD);
+    QTest::touchEvent(&window, device).release(0, moved).commit();
+    expect_released(bridge);
+    qInfo("PASS bridge long press holds the click through movement until release");
+
+    const auto &state = bridge.session.controller_state;
+    QTest::touchEvent(&window, device).press(0, start).commit();
+    const auto first_id = state.touches[0].id;
+    QTest::touchEvent(&window, device).stationary(0).press(1, moved).commit();
+    const auto second_id = state.touches[1].id;
+    assert(first_id >= 0 && second_id >= 0 && first_id != second_id);
+    QTest::touchEvent(&window, device).move(0, start + QPoint(1, -25)).move(1, moved + QPoint(100, 30)).commit();
+    assert(state.touches[0].id == first_id && state.touches[0].y == 485);
+    assert(state.touches[1].id == second_id && state.touches[1].x == 1151 && state.touches[1].y == 604);
+    QTest::touchEvent(&window, device).release(0, start).stationary(1).commit();
+    assert(state.touches[0].id == -1 && state.touches[1].id == second_id);
+    QTest::touchEvent(&window, device).release(1, moved).commit();
+    expect_released(bridge);
+    assert(!bridge.bridge_tap_timer.isActive());
+    qInfo("PASS two fingers move independently and either can lift without clicking or releasing the other");
+
+    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, start);
+    const auto tap_id = state.touches[0].id;
+    auto packet_offset = sender.history_packet_len;
+    QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, moved);
+    const auto swipe_id = state.touches[0].id;
+    assert(tap_id >= 0 && swipe_id >= 0 && tap_id != swipe_id && state.touches[1].id == tap_id);
+    assert(sender.history_packet_len == packet_offset + 1);
+    assert(history_event(bridge, packet_offset)[0] == 0xd0 && history_event(bridge, packet_offset)[1] == swipe_id);
+    QTest::mouseMove(&window, moved + QPoint(100, 30));
+    assert(state.buttons == CHIAKI_CONTROLLER_BUTTON_TOUCHPAD);
+    assert(state.touches[0].id == swipe_id && state.touches[0].x == 1151 && state.touches[0].y == 604);
+    assert(history_event(bridge, packet_offset + 1)[0] == 0xd0);
+    assert(history_event(bridge, packet_offset + 1)[1] == swipe_id);
+    QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, moved + QPoint(100, 30));
+    assert(state.touches[0].id == tap_id && state.touches[1].id == -1);
+    assert(sender.history_packet_len == packet_offset + 3);
+    assert(history_event(bridge, packet_offset + 2)[0] == 0xc0 && history_event(bridge, packet_offset + 2)[1] == swipe_id);
+    expect_tap_finished(bridge, 479);
+    qInfo("PASS a swipe sends its own movement while the previous tap click is still held");
+
+    const auto packets_before_rapid = sender.history_packet_len;
+    for (const auto &position : {start, moved})
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, position);
+    assert(QTest::qWaitFor([&] {
+        return state.touches[0].id >= 0 && state.touches[0].x == 959 &&
+            state.buttons == CHIAKI_CONTROLLER_BUTTON_TOUCHPAD;
+    }, 500));
+    expect_tap_finished(bridge, 959);
+    int clicks_down = 0, clicks_up = 0;
+    for (size_t offset = packets_before_rapid; offset < sender.history_packet_len; ++offset) {
+        const auto *event = history_event(bridge, offset);
+        clicks_down += event[0] == 0x80 && event[1] == 0xb1;
+        clicks_up += event[0] == 0x80 && event[1] == 0x91;
+    }
+    assert(clicks_down == 2 && clicks_up == 2);
+    qInfo("PASS rapid taps get separate click pulses at their own positions");
 
     QTest::touchEvent(&window, device).press(0, start).commit();
     QTouchEvent cancel(QEvent::TouchCancel, device);
@@ -369,6 +467,7 @@ int main(int argc, char **argv)
     QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, start);
     expect_touch(bridge, 479);
     QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, start);
+    expect_tap_finished(bridge, 479);
     qInfo("PASS duplicate acquisitions, owner destruction and stale releases preserve the remaining grab");
 
     for (auto source : {Qt::MouseEventSynthesizedBySystem, Qt::MouseEventSynthesizedByQt}) {
@@ -378,7 +477,7 @@ int main(int argc, char **argv)
         assert(!bridge.long_press_timer.isActive());
         assert(sender.history_seq_num > before_synthesized);
         send_mouse(window, QEvent::MouseButtonRelease, start, source);
-        expect_released(bridge);
+        expect_tap_finished(bridge, 479);
     }
     qInfo("PASS system- and Qt-synthesized mouse taps start an immediate bridge touch");
 
@@ -446,7 +545,7 @@ Item {
     QTest::touchEvent(&window, device).press(0, blank).commit();
     expect_touch(bridge, static_cast<int>(blank.x() * bridge.PS_TOUCHPAD_MAX_X / window.width()));
     QTest::touchEvent(&window, device).release(0, blank).commit();
-    expect_released(bridge);
+    expect_tap_finished(bridge, static_cast<int>(blank.x() * bridge.PS_TOUCHPAD_MAX_X / window.width()));
     assert(window.quick_window->pointer_events == before_blank_qml_events);
     qInfo("PASS a touch in the bridge pane padding creates a PS5 contact");
 
@@ -490,7 +589,7 @@ Item {
     send_mouse(window, QEvent::MouseButtonPress, center, Qt::MouseEventSynthesizedBySystem);
     expect_touch(bridge, 959);
     send_mouse(window, QEvent::MouseButtonRelease, center, Qt::MouseEventSynthesizedBySystem);
-    expect_released(bridge);
+    expect_tap_finished(bridge, 959);
     assert(window.quick_window->pointer_events == before_parked_click);
 
     QTest::touchEvent(&window, device).press(0, center).commit();
@@ -513,13 +612,13 @@ Item {
     QTest::touchEvent(&window, device).press(0, center).commit();
     expect_touch(bridge, 959);
     QTest::touchEvent(&window, device).release(0, center).commit();
-    expect_released(bridge);
+    expect_tap_finished(bridge, 959);
     QTest::qWait(200);
     assert(!panel->isVisible());
     QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, center);
     expect_touch(bridge, 959);
     QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, center);
-    expect_released(bridge);
+    expect_tap_finished(bridge, 959);
     QTest::mouseMove(&window, QPoint(500, 100));
     assert(!window.bridgeControlsShown());
     QTest::mouseMove(&window, QPoint(500, 10));
@@ -567,7 +666,7 @@ Item {
     assert(regular.long_press_timer.isActive());
     assert(regular.session.controller_state.buttons == 0);
     QTest::qWait(480);
-    expect_touch(regular, 479);
+    expect_touch(regular, 479, CHIAKI_CONTROLLER_BUTTON_TOUCHPAD);
     QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, start);
     expect_released(regular);
     assert(regular.legacy_mouse_events == 4);
@@ -590,8 +689,11 @@ Item {
                             " grab_input=0 bridge_session=1 touchpad_handled=0 route=bridge_controls")
                             .arg(button.x()).arg(button.y()).toUtf8()));
     assert(entries.contains("touchpad_handled=0 route=input_grabbed"));
-    assert(entries.contains("bridge_feedback touch_active=1 pointer_touch_active=1 input_block="));
-    assert(entries.contains("bridge_feedback touch_active=0 pointer_touch_active=0 input_block="));
+    assert(entries.contains("bridge_feedback pointer_touch_active=1 input_block=0 input_block_meaning=unblocked"
+                            " input_block_applied=0 feedback_sender_active=1 contact0_id_x_y="));
+    assert(entries.contains("bridge_feedback pointer_touch_active=0 input_block=1 input_block_meaning=qml_grab"));
+    assert(entries.contains("TOUCHPAD=1 TOUCHPAD_edge=down submit_result=0"));
+    assert(entries.contains("TOUCHPAD=0 TOUCHPAD_edge=up submit_result=0"));
     assert(entries.contains("bridge_controls state=shown reason=session_start"));
     assert(entries.contains("bridge_controls state=hidden reason=pointer_idle"));
     assert(entries.contains("bridge_controls state=shown reason=pointer_at_top"));

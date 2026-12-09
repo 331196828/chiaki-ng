@@ -7923,12 +7923,15 @@ bool QmlMainWindow::event(QEvent *event)
         touchpad_route = "no_session";
     else if (grab_count && type != QEvent::WindowDeactivate)
         touchpad_route = "input_grabbed";
+    else if (bridge_session && mouse_event && !control_touch_mouse &&
+            session->SuppressBridgeTouchpadMouse(static_cast<QMouseEvent *>(event)))
+        touchpad_handled = true;
     else if (bridge_control_press)
         touchpad_route = "bridge_controls";
     else if (!pointer_in_window)
         touchpad_route = "outside_window";
     else if (touch_event || (mouse_event && (type != QEvent::MouseButtonDblClick || bridge_double_click)) ||
-            type == QEvent::WindowDeactivate)
+            type == QEvent::WindowDeactivate || (bridge_session && type == QEvent::UngrabMouse))
         touchpad_handled = session->HandleTouchpadPointerEvent(event, width(), height(), bridge_session);
     else
         touchpad_route = "event_not_used";

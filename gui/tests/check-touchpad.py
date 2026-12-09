@@ -37,7 +37,7 @@ def main():
     key_cases = between(event, "    case QEvent::KeyPress:", "    case QEvent::TouchCancel:")
     implementations = "".join([
         between(session, "void StreamSession::StartTouchpadPress()", "void StreamSession::HandleMousePressEvent"),
-        between(session, "void StreamSession::SendFeedbackState()", "void StreamSession::InitAudio("),
+        between(session, "void StreamSession::BlockInput(", "void StreamSession::InitAudio("),
         between(window, "void QmlMainWindow::grabInput(", "void QmlMainWindow::requestOverlayUpdate()"),
         event.replace(key_cases, "") + "    default: break;\n    }\n    return pointer_result(QWindow::event(event));\n}\n",
     ])

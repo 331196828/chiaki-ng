@@ -228,18 +228,32 @@ class StreamSession : public QObject
 		ChiakiControllerState keyboard_state;
 		ChiakiControllerState touch_state;
 		ChiakiControllerState long_press_state;
+		ChiakiControllerState bridge_touchpad_state;
+		ChiakiControllerState logged_bridge_state;
 		int logged_bridge_input_block = -1;
-		bool logged_bridge_touch_active = false;
+		bool logged_bridge_sender_active = false;
 		bool logged_bridge_pointer_active = false;
 		QTimer long_press_timer;
 		QPointF long_press_origin, long_press_position;
 		qreal long_press_width = 1, long_press_height = 1;
 		int long_press_id = -1;
 		int8_t long_press_touch_id = -1;
-		bool bridge_touch_active = false;
+		const QPointingDevice *bridge_touch_device = nullptr;
 		bool bridge_duplicate_mouse_down = false;
 		QElapsedTimer bridge_touch_release_timer;
-		QPointF bridge_touch_release_position;
+		QPointF bridge_touch_origin, bridge_touch_release_position;
+		QSizeF bridge_touch_area;
+		QMap<int, uint8_t> bridge_touch_ids;
+		bool bridge_click_candidate = false;
+		QTimer bridge_hold_timer, bridge_tap_timer;
+		QQueue<ChiakiControllerTouch> bridge_pending_taps;
+		ChiakiControllerTouch bridge_tap_touch{};
+		bool bridge_hold_pressed = false;
+		bool bridge_tap_pressed = false;
+		static constexpr int BRIDGE_MOUSE_TOUCH_ID = -1;
+		static constexpr qreal BRIDGE_TAP_SLOP = 24.0;
+		static constexpr int BRIDGE_TAP_PRESS_MS = 100;
+		static constexpr int BRIDGE_TAP_RELEASE_MS = 20;
 		QMap<int, uint8_t> touch_tracker;
 		int8_t mouse_touch_id;
 		ChiakiControllerState dpad_touch_state;
@@ -352,6 +366,13 @@ class StreamSession : public QObject
 		void ConnectRumbleHaptics();
 		void StartTouchpadPress();
 		void StopTouchpadPress();
+		bool HandleBridgeTouchpadPointerEvent(QEvent *event, qreal width, qreal height);
+		QPoint BridgeTouchpadPosition(const QPointF &position) const;
+		void BeginBridgeTouchpadContact(int id, const QPointF &position);
+		void MoveBridgeTouchpadContact(int id, const QPointF &position);
+		void ReleaseBridgeTouchpadContact(int id);
+		void StartQueuedBridgeTouchpadTap();
+		void AdvanceBridgeTouchpadTap();
 
 	public:
 		explicit StreamSession(const StreamSessionConnectInfo &connect_info, QObject *parent = nullptr);
@@ -390,6 +411,7 @@ class StreamSession : public QObject
 #endif
 		void HandleKeyboardEvent(QKeyEvent *event);
 		bool HandleTouchpadPointerEvent(QEvent *event, qreal width, qreal height, bool immediate);
+		bool SuppressBridgeTouchpadMouse(QMouseEvent *event);
 		void CancelTouchpadPress();
 		void HandleTouchEvent(QTouchEvent *event, qreal width, qreal height);
 		void HandleDpadTouchEvent(ChiakiControllerState *state, bool placeholder = false);
@@ -403,7 +425,7 @@ class StreamSession : public QObject
 		void DrainMicRingBuffer();
 		void ReadMic(const QByteArray &micdata);
 
-		void BlockInput(bool block) { input_block = block ? 1 : 2; SendFeedbackState(); }
+		void BlockInput(bool block);
 
 	signals:
 		void BridgeInputStatusChanged();

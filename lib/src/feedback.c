@@ -259,6 +259,14 @@ static void history_recorder_analog(HistoryRecorder *recorder, uint64_t button, 
 	history_recorder_push(recorder, &event);
 }
 
+static const ChiakiControllerTouch *history_touch_by_id(const ChiakiControllerState *state, int8_t id)
+{
+	for(size_t i = 0; i < CHIAKI_CONTROLLER_TOUCHES_MAX; i++)
+		if(state->touches[i].id == id)
+			return &state->touches[i];
+	return NULL;
+}
+
 CHIAKI_EXPORT bool chiaki_feedback_history_buffer_record_state(ChiakiFeedbackHistoryBuffer *feedback_history_buffer, ChiakiLog *log,
 		const ChiakiControllerState *state_prev, const ChiakiControllerState *state_now,
 		ChiakiFeedbackHistoryEventPushedCallback event_pushed, void *event_pushed_user)
@@ -269,25 +277,27 @@ CHIAKI_EXPORT bool chiaki_feedback_history_buffer_record_state(ChiakiFeedbackHis
 	// in one state change, the finger must not lift while the click is still held.
 	history_recorder_buttons(&recorder, state_prev->buttons, state_now->buttons, false);
 
-	for(size_t i=0; i<CHIAKI_CONTROLLER_TOUCHES_MAX; i++)
+	// Slots can change when a retained click contact shares the pad with a live finger.
+	for(size_t i = 0; i < CHIAKI_CONTROLLER_TOUCHES_MAX; i++)
 	{
-		if(state_prev->touches[i].id != state_now->touches[i].id && state_prev->touches[i].id >= 0)
-		{
-			ChiakiFeedbackHistoryEvent event;
-			chiaki_feedback_history_event_set_touchpad(&event, false, (uint8_t)state_prev->touches[i].id,
-					state_prev->touches[i].x, state_prev->touches[i].y);
-			history_recorder_push(&recorder, &event);
-		}
-		else if(state_now->touches[i].id >= 0
-				&& (state_prev->touches[i].id != state_now->touches[i].id
-					|| state_prev->touches[i].x != state_now->touches[i].x
-					|| state_prev->touches[i].y != state_now->touches[i].y))
-		{
-			ChiakiFeedbackHistoryEvent event;
-			chiaki_feedback_history_event_set_touchpad(&event, true, (uint8_t)state_now->touches[i].id,
-					state_now->touches[i].x, state_now->touches[i].y);
-			history_recorder_push(&recorder, &event);
-		}
+		const ChiakiControllerTouch *touch = &state_prev->touches[i];
+		if(touch->id < 0 || history_touch_by_id(state_now, touch->id))
+			continue;
+		ChiakiFeedbackHistoryEvent event;
+		chiaki_feedback_history_event_set_touchpad(&event, false, touch->id, touch->x, touch->y);
+		history_recorder_push(&recorder, &event);
+	}
+	for(size_t i = 0; i < CHIAKI_CONTROLLER_TOUCHES_MAX; i++)
+	{
+		const ChiakiControllerTouch *touch = &state_now->touches[i];
+		if(touch->id < 0)
+			continue;
+		const ChiakiControllerTouch *prev = history_touch_by_id(state_prev, touch->id);
+		if(prev && prev->x == touch->x && prev->y == touch->y)
+			continue;
+		ChiakiFeedbackHistoryEvent event;
+		chiaki_feedback_history_event_set_touchpad(&event, true, touch->id, touch->x, touch->y);
+		history_recorder_push(&recorder, &event);
 	}
 
 	history_recorder_buttons(&recorder, state_prev->buttons, state_now->buttons, true);

@@ -42,6 +42,27 @@
 #define SESSION_RETRY_SECONDS 20
 #define HAPTIC_RUMBLE_MIN_STRENGTH 100
 
+static void LogTouchpadHistorySend(ChiakiSeqNum16 seq, uint8_t event_count,
+		const uint8_t *payload, size_t payload_size, ChiakiErrorCode result)
+{
+	const char *event = "other";
+	QString touch;
+	if(payload_size >= 5 && (payload[0] == 0xd0 || payload[0] == 0xc0))
+	{
+		event = payload[0] == 0xd0 ? "contact" : "lift";
+		const int x = (payload[2] << 4) | (payload[3] >> 4);
+		const int y = ((payload[3] & 0xf) << 8) | payload[4];
+		touch = QStringLiteral(" id=%1 x=%2 y=%3").arg(payload[1]).arg(x).arg(y);
+	}
+	else if(payload_size >= 2 && payload[0] == 0x80 && (payload[1] == 0xb1 || payload[1] == 0x91))
+		event = payload[1] == 0xb1 ? "TOUCHPAD_down" : "TOUCHPAD_up";
+	else if(result == CHIAKI_ERR_SUCCESS)
+		return;
+
+	AppendTouchpadDiagnostic(QStringLiteral("bridge_feedback_send history_seq=%1 event_count=%2 newest=%3%4 udp_result=%5")
+		.arg(seq).arg(event_count).arg(event, touch).arg(result));
+}
+
 #define MICROPHONE_SAMPLES 480
 #ifdef Q_OS_LINUX
 #define DUALSENSE_AUDIO_DEVICE_NEEDLE "DualSense"
@@ -538,6 +559,19 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	long_press_timer.setSingleShot(true);
 	long_press_timer.setInterval(connect_info.settings->GetTouchpadLongPressMs());
 	connect(&long_press_timer, &QTimer::timeout, this, &StreamSession::StartTouchpadPress);
+	chiaki_controller_state_set_idle(&bridge_touchpad_state);
+	chiaki_controller_state_set_idle(&logged_bridge_state);
+	bridge_hold_timer.setSingleShot(true);
+	bridge_hold_timer.setTimerType(Qt::PreciseTimer);
+	bridge_hold_timer.setInterval(long_press_timer.interval());
+	connect(&bridge_hold_timer, &QTimer::timeout, this, [this] {
+		bridge_click_candidate = false;
+		bridge_hold_pressed = true;
+		SendFeedbackState();
+	});
+	bridge_tap_timer.setSingleShot(true);
+	bridge_tap_timer.setTimerType(Qt::PreciseTimer);
+	connect(&bridge_tap_timer, &QTimer::timeout, this, &StreamSession::AdvanceBridgeTouchpadTap);
 	touch_tracker=QMap<int, uint8_t>();
 	mouse_touch_id=-1;
 	dpad_touch_id =-1;
@@ -575,6 +609,8 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	err = chiaki_session_init(&session, &chiaki_connect_info, GetChiakiLog());
 	if(err != CHIAKI_ERR_SUCCESS)
 		throw ChiakiException("Chiaki Session Init failed: " + QString::fromLocal8Bit(chiaki_error_string(err)));
+	if(TouchpadDiagnosticsEnabled && veyra_bridge)
+		session.feedback_history_send_cb = LogTouchpadHistorySend;
 	ChiakiCtrlDisplaySink display_sink;
 	display_sink.user = this;
 	display_sink.cantdisplay_cb = CantDisplayCb;
@@ -869,6 +905,8 @@ void StreamSession::Start()
 
 void StreamSession::Stop()
 {
+	if(veyra_bridge)
+		CancelTouchpadPress();
 	mic_active.storeRelaxed(false);
 	chiaki_session_stop(&session);
 }
@@ -947,10 +985,23 @@ void StreamSession::StartTouchpadPress()
 
 void StreamSession::CancelTouchpadPress()
 {
-	bridge_touch_active = false;
+	if(!veyra_bridge)
+	{
+		StopTouchpadPress();
+		return;
+	}
+
+	bridge_touch_device = nullptr;
 	bridge_duplicate_mouse_down = false;
 	bridge_touch_release_timer.invalidate();
-	StopTouchpadPress();
+	bridge_touch_ids.clear();
+	bridge_hold_timer.stop();
+	bridge_tap_timer.stop();
+	bridge_pending_taps.clear();
+	bridge_click_candidate = bridge_hold_pressed = bridge_tap_pressed = false;
+	for(auto &touch : bridge_touchpad_state.touches)
+		touch.id = -1;
+	SendFeedbackState();
 }
 
 void StreamSession::StopTouchpadPress()
@@ -966,41 +1017,248 @@ void StreamSession::StopTouchpadPress()
 	}
 }
 
-bool StreamSession::HandleTouchpadPointerEvent(QEvent *event, qreal width, qreal height, bool immediate)
+static void LogTouchpadDecision(QEvent::Type type, const char *decision, const char *reason)
+{
+	if constexpr (TouchpadDiagnosticsEnabled)
+		AppendTouchpadDiagnostic(QStringLiteral("touchpad event=%1 decision=%2 reason=%3")
+			.arg(QMetaEnum::fromType<QEvent::Type>().valueToKey(type), decision, reason));
+}
+
+QPoint StreamSession::BridgeTouchpadPosition(const QPointF &position) const
+{
+	const auto x = std::clamp(position.x() / bridge_touch_area.width(), 0.0, 1.0) * PS_TOUCHPAD_MAX_X;
+	const auto y = std::clamp(position.y() / bridge_touch_area.height(), 0.0, 1.0) * PS_TOUCHPAD_MAX_Y;
+	return QPoint(int(x), int(y));
+}
+
+void StreamSession::BeginBridgeTouchpadContact(int id, const QPointF &position)
+{
+	const auto pos = BridgeTouchpadPosition(position);
+	const auto touch_id = chiaki_controller_state_start_touch(&bridge_touchpad_state, pos.x(), pos.y());
+	if(touch_id >= 0)
+		bridge_touch_ids.insert(id, touch_id);
+}
+
+void StreamSession::MoveBridgeTouchpadContact(int id, const QPointF &position)
+{
+	if(bridge_click_candidate && QLineF(bridge_touch_origin, position).length() > BRIDGE_TAP_SLOP)
+	{
+		bridge_click_candidate = false;
+		bridge_hold_timer.stop();
+	}
+	const auto pos = BridgeTouchpadPosition(position);
+	chiaki_controller_state_set_touch_pos(&bridge_touchpad_state, bridge_touch_ids.value(id), pos.x(), pos.y());
+}
+
+void StreamSession::ReleaseBridgeTouchpadContact(int id)
+{
+	const auto touch_id = bridge_touch_ids.take(id);
+	if(bridge_click_candidate)
+	{
+		for(const auto &touch : bridge_touchpad_state.touches)
+		{
+			if(touch.id != touch_id)
+				continue;
+			// Keep the tapped finger down until the click pulse releases.
+			if(!bridge_tap_timer.isActive() && bridge_pending_taps.isEmpty())
+			{
+				bridge_tap_touch = touch;
+				bridge_tap_pressed = true;
+				bridge_tap_timer.start(BRIDGE_TAP_PRESS_MS);
+			}
+			else
+				bridge_pending_taps.enqueue(touch);
+			break;
+		}
+	}
+	chiaki_controller_state_stop_touch(&bridge_touchpad_state, touch_id);
+}
+
+void StreamSession::StartQueuedBridgeTouchpadTap()
+{
+	if(bridge_tap_timer.isActive() || !bridge_touch_ids.isEmpty() || bridge_pending_taps.isEmpty())
+		return;
+	bridge_tap_touch = bridge_pending_taps.dequeue();
+	bridge_tap_pressed = true;
+	bridge_tap_timer.start(BRIDGE_TAP_PRESS_MS);
+}
+
+void StreamSession::AdvanceBridgeTouchpadTap()
+{
+	if(bridge_tap_pressed)
+	{
+		bridge_tap_pressed = false;
+		bridge_tap_timer.start(BRIDGE_TAP_RELEASE_MS);
+	}
+	else
+		StartQueuedBridgeTouchpadTap();
+	SendFeedbackState();
+}
+
+bool StreamSession::SuppressBridgeTouchpadMouse(QMouseEvent *event)
+{
+	if(event->source() == Qt::MouseEventNotSynthesized)
+		return false;
+	const bool left = event->button() == Qt::LeftButton;
+	const auto type = event->type();
+	if(left && (type == QEvent::MouseButtonPress || type == QEvent::MouseButtonDblClick))
+	{
+		// Windows can replay the initial press position after a native touch has moved and ended.
+		const bool near_touch = bridge_touch_release_timer.isValid() && !bridge_touch_release_timer.hasExpired(100)
+			&& (QLineF(bridge_touch_origin, event->position()).length() <= 8.0
+				|| QLineF(bridge_touch_release_position, event->position()).length() <= 8.0);
+		bridge_duplicate_mouse_down = bridge_touch_device || near_touch;
+		bridge_touch_release_timer.invalidate();
+	}
+	if(!(bridge_touch_device || bridge_duplicate_mouse_down)
+		|| !(left || event->buttons().testFlag(Qt::LeftButton)))
+		return false;
+	if(type == QEvent::MouseButtonRelease)
+		bridge_duplicate_mouse_down = false;
+	LogTouchpadDecision(type, "suppressed", "duplicate_touch_mouse");
+	return true;
+}
+
+bool StreamSession::HandleBridgeTouchpadPointerEvent(QEvent *event, qreal width, qreal height)
 {
 	const auto type = event->type();
-	const auto log_decision = [event](const char *action, const char *reason) {
-		if constexpr (TouchpadDiagnosticsEnabled)
-			AppendTouchpadDiagnostic(QStringLiteral("touchpad event=%1 decision=%2 reason=%3")
-				.arg(QMetaEnum::fromType<QEvent::Type>().valueToKey(event->type()), action, reason));
+	const auto begin = [&](const QPointF &position) {
+		if(width <= 0 || height <= 0)
+			return false;
+		bridge_touch_area = QSizeF(width, height);
+		bridge_touch_origin = position;
+		bridge_touch_release_timer.invalidate();
+		bridge_click_candidate = true;
+		bridge_hold_timer.start();
+		LogTouchpadDecision(type, "begin", "bridge_contact");
+		return true;
 	};
-	if((width <= 0 || height <= 0) && (!immediate || long_press_id == -1))
+	const auto finish = [&] {
+		bridge_hold_timer.stop();
+		bridge_click_candidate = bridge_hold_pressed = false;
+		StartQueuedBridgeTouchpadTap();
+		LogTouchpadDecision(type, "end", "released");
+		SendFeedbackState();
+		return true;
+	};
+
+	if(type == QEvent::WindowDeactivate || type == QEvent::UngrabMouse)
 	{
-		log_decision("ignored", "empty_window");
+		if(type == QEvent::UngrabMouse && !bridge_touch_ids.contains(BRIDGE_MOUSE_TOUCH_ID))
+			return false;
+		CancelTouchpadPress();
+		LogTouchpadDecision(type, "end", type == QEvent::WindowDeactivate ? "window_deactivated" : "mouse_ungrabbed");
+		return true;
+	}
+	if(type == QEvent::TouchBegin || type == QEvent::TouchUpdate || type == QEvent::TouchEnd || type == QEvent::TouchCancel)
+	{
+		const auto *touch = static_cast<QTouchEvent *>(event);
+		const auto &points = touch->points();
+		if(type == QEvent::TouchBegin)
+		{
+			if(bridge_touch_device || !bridge_touch_ids.isEmpty() || points.isEmpty() || !begin(points.first().position()))
+				return false;
+			bridge_touch_device = touch->pointingDevice();
+		}
+		if(!bridge_touch_device || bridge_touch_device != touch->pointingDevice())
+			return false;
+		if(type == QEvent::TouchCancel)
+		{
+			CancelTouchpadPress();
+			LogTouchpadDecision(type, "end", "touch_cancelled");
+			return true;
+		}
+		if(points.size() > 1 || (type == QEvent::TouchUpdate &&
+				std::any_of(points.begin(), points.end(), [](const auto &point) { return point.state() == QEventPoint::Pressed; })))
+		{
+			bridge_click_candidate = false;
+			bridge_hold_timer.stop();
+		}
+		for(const auto &point : points)
+		{
+			if(!bridge_touch_ids.contains(point.id()))
+				continue;
+			if(point.state() == QEventPoint::Updated || point.state() == QEventPoint::Released)
+				MoveBridgeTouchpadContact(point.id(), point.position());
+			if(point.state() == QEventPoint::Released)
+			{
+				// A final coordinate can arrive only with release.
+				if(!bridge_click_candidate)
+					SendFeedbackState();
+				ReleaseBridgeTouchpadContact(point.id());
+			}
+		}
+		for(const auto &point : points)
+			if(point.state() == QEventPoint::Pressed && !bridge_touch_ids.contains(point.id()))
+				BeginBridgeTouchpadContact(point.id(), point.position());
+		if(type == QEvent::TouchEnd)
+		{
+			bridge_touch_release_position = points.isEmpty() ? bridge_touch_origin : points.first().position();
+			bridge_touch_release_timer.start();
+			bridge_touch_device = nullptr;
+			while(!bridge_touch_ids.isEmpty())
+				ReleaseBridgeTouchpadContact(bridge_touch_ids.firstKey());
+			return finish();
+		}
+		if(type == QEvent::TouchUpdate)
+			LogTouchpadDecision(type, "move", "bridge_contact");
+		SendFeedbackState();
+		return true;
+	}
+
+	auto *mouse = static_cast<QMouseEvent *>(event);
+	if((type == QEvent::MouseButtonPress || type == QEvent::MouseButtonDblClick) &&
+		mouse->button() == Qt::LeftButton && !bridge_touch_device && bridge_touch_ids.isEmpty())
+	{
+		if(!begin(mouse->position()))
+			return false;
+		BeginBridgeTouchpadContact(BRIDGE_MOUSE_TOUCH_ID, mouse->position());
+		SendFeedbackState();
+		return true;
+	}
+	if(!bridge_touch_ids.contains(BRIDGE_MOUSE_TOUCH_ID))
+		return false;
+	if(type == QEvent::MouseButtonRelease && mouse->button() == Qt::LeftButton)
+	{
+		MoveBridgeTouchpadContact(BRIDGE_MOUSE_TOUCH_ID, mouse->position());
+		if(!bridge_click_candidate)
+			SendFeedbackState();
+		ReleaseBridgeTouchpadContact(BRIDGE_MOUSE_TOUCH_ID);
+		return finish();
+	}
+	if(type != QEvent::MouseMove)
+		return false;
+	MoveBridgeTouchpadContact(BRIDGE_MOUSE_TOUCH_ID, mouse->position());
+	LogTouchpadDecision(type, "move", "bridge_contact");
+	SendFeedbackState();
+	return true;
+}
+
+bool StreamSession::HandleTouchpadPointerEvent(QEvent *event, qreal width, qreal height, bool immediate)
+{
+	if(immediate)
+		return HandleBridgeTouchpadPointerEvent(event, width, height);
+
+	const auto type = event->type();
+	if(width <= 0 || height <= 0)
+	{
+		LogTouchpadDecision(type, "ignored", "empty_window");
 		return false;
 	}
-	bool begin = false, move = false, end = false, owned_touch = false;
+	bool begin = false, move = false, end = false;
 	const char *ignored_reason = "no_matching_contact";
 	QPointF position;
-	if(type == QEvent::WindowDeactivate)
+	if(type == QEvent::WindowDeactivate || type == QEvent::TouchCancel)
 		end = true;
-	else if(type == QEvent::TouchCancel)
-	{
-		end = !immediate || bridge_touch_active;
-		bridge_touch_active = false;
-	}
 	else if(type == QEvent::TouchBegin || type == QEvent::TouchUpdate || type == QEvent::TouchEnd)
 	{
 		auto *touch = static_cast<QTouchEvent *>(event);
 		const auto &points = touch->points();
-		if(type == QEvent::TouchBegin && long_press_id == -1 &&
-				(immediate ? !points.isEmpty() : points.size() == 1))
+		if(type == QEvent::TouchBegin && long_press_id == -1 && points.size() == 1)
 		{
 			long_press_id = points.first().id();
 			position = points.first().position();
 			begin = true;
-			bridge_touch_active = immediate;
-			bridge_touch_release_timer.invalidate();
 		}
 		else if(type == QEvent::TouchBegin && long_press_id == -1)
 			ignored_reason = points.isEmpty() ? "no_touch_points" : "multiple_touch_points";
@@ -1010,56 +1268,25 @@ bool StreamSession::HandleTouchpadPointerEvent(QEvent *event, qreal width, qreal
 				if(point.id() == long_press_id)
 				{
 					position = point.position();
-					end |= point.state() == QEventPoint::State::Released;
+					end |= point.state() == QEventPoint::Released;
 					move = !end;
 				}
 			if(type == QEvent::TouchEnd) end = true;
-		}
-		owned_touch = bridge_touch_active;
-		if(type == QEvent::TouchEnd && owned_touch)
-		{
-			bridge_touch_active = false;
-			if(!bridge_duplicate_mouse_down && !points.isEmpty())
-			{
-				bridge_touch_release_position = points.first().position();
-				bridge_touch_release_timer.start();
-			}
 		}
 	}
 	else
 	{
 		auto *mouse = static_cast<QMouseEvent *>(event);
-		const bool mouse_press = type == QEvent::MouseButtonPress ||
-				(immediate && type == QEvent::MouseButtonDblClick);
+		const bool mouse_press = type == QEvent::MouseButtonPress;
 		const bool left_button = mouse->button() == Qt::LeftButton;
 		const bool mouse_release = type == QEvent::MouseButtonRelease && left_button;
 		if(mouse->source() != Qt::MouseEventNotSynthesized)
 		{
-			if(!immediate)
-			{
-				log_decision("ignored", "synthesized_mouse");
-				return false;
-			}
-			// Also match a compatibility click delivered just after the touch has ended.
-			if(mouse_press && left_button)
-			{
-				const bool just_released_here = bridge_touch_release_timer.isValid() &&
-						!bridge_touch_release_timer.hasExpired(100) &&
-						QLineF(bridge_touch_release_position, mouse->position()).length() <= 8.0;
-				bridge_duplicate_mouse_down = bridge_touch_active || just_released_here;
-				bridge_touch_release_timer.invalidate();
-			}
-			if((bridge_touch_active || bridge_duplicate_mouse_down) &&
-					(left_button || mouse->buttons().testFlag(Qt::LeftButton)))
-			{
-				if(mouse_release)
-					bridge_duplicate_mouse_down = false;
-				log_decision("suppressed", "duplicate_touch_mouse");
-				return true;
-			}
+			LogTouchpadDecision(type, "ignored", "synthesized_mouse");
+			return false;
 		}
 		position = mouse->position();
-		if(mouse_press && left_button && long_press_id == -1 && !bridge_touch_active)
+		if(mouse_press && left_button && long_press_id == -1)
 		{
 			long_press_id = -2;
 			begin = true;
@@ -1074,25 +1301,21 @@ bool StreamSession::HandleTouchpadPointerEvent(QEvent *event, qreal width, qreal
 	}
 	if(begin)
 	{
-		log_decision("begin", immediate ? "immediate" : "long_press_timer");
+		LogTouchpadDecision(type, "begin", "long_press_timer");
 		long_press_origin = long_press_position = position;
 		long_press_width = width; long_press_height = height;
-		// Each gesture starts one touch, either here or from the long-press timer.
-		if(immediate)
-			StartTouchpadPress();
-		else
-			long_press_timer.start();
+		long_press_timer.start();
 	}
 	if(move)
 	{
 		long_press_position = position;
 		if(long_press_touch_id < 0 && QLineF(long_press_origin, position).length() > 20.0)
 		{
-			log_decision("end", "moved_before_long_press");
+			LogTouchpadDecision(type, "end", "moved_before_long_press");
 			CancelTouchpadPress();
 			return true;
 		}
-		log_decision("move", long_press_touch_id >= 0 ? "active_touch" : "waiting_for_long_press");
+		LogTouchpadDecision(type, "move", long_press_touch_id >= 0 ? "active_touch" : "waiting_for_long_press");
 		if(long_press_touch_id >= 0)
 		{
 			const auto x = uint16_t(std::clamp(position.x() / long_press_width, 0.0, 1.0) * PS_TOUCHPAD_MAX_X);
@@ -1108,15 +1331,12 @@ bool StreamSession::HandleTouchpadPointerEvent(QEvent *event, qreal width, qreal
 			reason = "window_deactivated";
 		else if(type == QEvent::TouchCancel)
 			reason = "touch_cancelled";
-		log_decision("end", reason);
-		if(type == QEvent::WindowDeactivate)
-			CancelTouchpadPress();
-		else
-			StopTouchpadPress();
+		LogTouchpadDecision(type, "end", reason);
+		StopTouchpadPress();
 	}
 	if(!begin && !move && !end)
-		log_decision(owned_touch ? "consumed" : "ignored", ignored_reason);
-	return begin || move || end || owned_touch;
+		LogTouchpadDecision(type, "ignored", ignored_reason);
+	return begin || move || end;
 }
 
 void StreamSession::HandleMousePressEvent(QMouseEvent *event)
@@ -1550,6 +1770,13 @@ void StreamSession::DpadSendFeedbackState()
 	chiaki_session_set_controller_state(&session, &state);
 }
 
+void StreamSession::BlockInput(bool block)
+{
+	// Only ordinary sessions wait for all buttons to be released after a QML grab.
+	input_block = block ? 1 : (veyra_bridge ? 0 : 2);
+	SendFeedbackState();
+}
+
 void StreamSession::SendFeedbackState()
 {
 	ChiakiControllerState state;
@@ -1583,26 +1810,55 @@ void StreamSession::SendFeedbackState()
 			bridge_input_status = status;
 			emit BridgeInputStatusChanged();
 		}
-		// Merge the isolated touchpad pointer state into the selected controller state.
-		chiaki_controller_state_or(&state, &state, &long_press_state);
+		const bool pointer_active = bridge_tap_pressed || !bridge_touch_ids.isEmpty();
+		if(pointer_active)
+		{
+			std::copy(std::begin(bridge_touchpad_state.touches), std::end(bridge_touchpad_state.touches), std::begin(state.touches));
+			if(bridge_tap_pressed && bridge_tap_touch.id >= 0)
+			{
+				// Keep reporting new movement during the click. Live fingers take priority over the retained contact.
+				auto *slot = std::find_if(std::begin(state.touches), std::end(state.touches),
+					[](const auto &touch) { return touch.id < 0; });
+				if(slot != std::end(state.touches))
+					*slot = bridge_tap_touch;
+				else
+					bridge_tap_touch.id = -1;
+			}
+		}
+		if(bridge_hold_pressed || bridge_tap_pressed)
+			state.buttons |= CHIAKI_CONTROLLER_BUTTON_TOUCHPAD;
+
+		bool sender_active = false;
+		const auto result = chiaki_session_set_controller_state_with_status(&session, &state, &sender_active);
 		if constexpr (TouchpadDiagnosticsEnabled)
 		{
-			const bool touch_active = std::any_of(std::begin(state.touches), std::end(state.touches),
-				[](const auto &touch) { return touch.id >= 0; });
-			const bool pointer_active = long_press_touch_id >= 0;
-			// Log the initial state and transitions, not every controller poll or drag update.
-			if(input_block != logged_bridge_input_block || touch_active != logged_bridge_touch_active
-					|| pointer_active != logged_bridge_pointer_active)
+			const bool pressed = state.buttons & CHIAKI_CONTROLLER_BUTTON_TOUCHPAD;
+			const bool was_pressed = logged_bridge_state.buttons & CHIAKI_CONTROLLER_BUTTON_TOUCHPAD;
+			const bool contacts_changed = !std::equal(std::begin(state.touches), std::end(state.touches),
+				std::begin(logged_bridge_state.touches), [](const auto &a, const auto &b) {
+					return a.id == b.id && (a.id < 0 || (a.x == b.x && a.y == b.y));
+				});
+			if(contacts_changed || pressed != was_pressed || sender_active != logged_bridge_sender_active
+				|| input_block != logged_bridge_input_block || pointer_active != logged_bridge_pointer_active
+				|| result != CHIAKI_ERR_SUCCESS)
 			{
-				AppendTouchpadDiagnostic(QStringLiteral("bridge_feedback touch_active=%1 pointer_touch_active=%2 input_block=%3")
-					.arg(touch_active).arg(pointer_active).arg(input_block));
+				const auto contact = [](const auto &touch) {
+					return touch.id < 0 ? QStringLiteral("-1/0/0")
+						: QStringLiteral("%1/%2/%3").arg(touch.id).arg(touch.x).arg(touch.y);
+				};
+				const char *block = input_block == 1 ? "qml_grab" : (input_block == 2 ? "wait_for_button_release" : "unblocked");
+				const char *edge = pressed == was_pressed ? "none" : (pressed ? "down" : "up");
+				AppendTouchpadDiagnostic(QStringLiteral("bridge_feedback pointer_touch_active=%1 input_block=%2"
+					" input_block_meaning=%3 input_block_applied=0 feedback_sender_active=%4"
+					" contact0_id_x_y=%5 contact1_id_x_y=%6 TOUCHPAD=%7 TOUCHPAD_edge=%8 submit_result=%9")
+					.arg(pointer_active).arg(input_block).arg(block).arg(sender_active)
+					.arg(contact(state.touches[0]), contact(state.touches[1])).arg(pressed).arg(edge).arg(result));
+				logged_bridge_state = state;
 				logged_bridge_input_block = input_block;
-				logged_bridge_touch_active = touch_active;
+				logged_bridge_sender_active = sender_active;
 				logged_bridge_pointer_active = pointer_active;
 			}
 		}
-		// With no selected device, send idle immediately (including on removal).
-		chiaki_session_set_controller_state(&session, &state);
 		return;
 	}
 
@@ -2670,6 +2926,8 @@ void StreamSession::Event(ChiakiEvent *event)
 		case CHIAKI_EVENT_CONNECTED:
 			connect_timer.invalidate();
 			connected = true;
+			if(TouchpadDiagnosticsEnabled && veyra_bridge)
+				QMetaObject::invokeMethod(this, [this] { SendFeedbackState(); }, Qt::QueuedConnection);
 			emit ConnectedChanged();
 			break;
 		case CHIAKI_EVENT_QUIT:
