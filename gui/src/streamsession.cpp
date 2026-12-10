@@ -420,8 +420,8 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	rumble_haptics_on(false)
 {
 	mic_buf.buf = nullptr;
-	connected = false;
 	veyra_bridge = connect_info.settings->GetVeyraBridgeEnabled();
+	bridge_host = connect_info.nickname.isEmpty() ? connect_info.host : connect_info.nickname;
 	veyra_controller_guid = connect_info.settings->GetVeyraControllerGuid();
 	muted = true;
 	mic_connected = false;
@@ -971,6 +971,23 @@ void StreamSession::SetLoginPIN(const QString &pin)
 void StreamSession::GoHome()
 {
 	chiaki_session_go_home(&session);
+}
+
+void StreamSession::PressBridgeButton(BridgeButton button)
+{
+	if(!veyra_bridge || !connected || (button != BridgeButton::Ps && button != BridgeButton::Options))
+		return;
+
+	const auto mask = static_cast<uint32_t>(button);
+	if(bridge_button_pulses & mask)
+		return;
+
+	bridge_button_pulses |= mask;
+	SendFeedbackState();
+	QTimer::singleShot(100, Qt::PreciseTimer, this, [this, mask] {
+		bridge_button_pulses &= ~mask;
+		SendFeedbackState();
+	});
 }
 
 void StreamSession::StartTouchpadPress()
@@ -1803,8 +1820,8 @@ void StreamSession::SendFeedbackState()
 		if(controller && controller->IsConnected())
 			state = controller->GetState();
 		const QString status = controller && controller->IsConnected()
-			? controller->GetName() + QStringLiteral(" · 按键 0x") + QString::number(state.buttons, 16)
-			: QStringLiteral("所选手柄未连接，已释放输入");
+			? QStringLiteral("正在转发 · %1").arg(controller->GetName())
+			: QStringLiteral("等待所选手柄连接");
 		if(status != bridge_input_status)
 		{
 			bridge_input_status = status;
@@ -1827,6 +1844,7 @@ void StreamSession::SendFeedbackState()
 		}
 		if(bridge_hold_pressed || bridge_tap_pressed)
 			state.buttons |= CHIAKI_CONTROLLER_BUTTON_TOUCHPAD;
+		state.buttons |= bridge_button_pulses;
 
 		bool sender_active = false;
 		const auto result = chiaki_session_set_controller_state_with_status(&session, &state, &sender_active);
@@ -2926,8 +2944,8 @@ void StreamSession::Event(ChiakiEvent *event)
 		case CHIAKI_EVENT_CONNECTED:
 			connect_timer.invalidate();
 			connected = true;
-			if(TouchpadDiagnosticsEnabled && veyra_bridge)
-				QMetaObject::invokeMethod(this, [this] { SendFeedbackState(); }, Qt::QueuedConnection);
+			if(veyra_bridge)
+				QMetaObject::invokeMethod(this, [this] { CancelTouchpadPress(); }, Qt::QueuedConnection);
 			emit ConnectedChanged();
 			break;
 		case CHIAKI_EVENT_QUIT:

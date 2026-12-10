@@ -10,71 +10,120 @@ import "controls" as C
 
 Item {
     id: view
-    readonly property int effectiveAudioVideoDisabled: Chiaki.settings.veyraBridgeEnabled ? 3 : Chiaki.settings.audioVideoDisabled
+    readonly property bool bridgeSession: Chiaki.session?.veyraBridge ?? false
+    readonly property bool bridgeConnected: bridgeSession && Chiaki.session.connected && !sessionError
+    readonly property int effectiveAudioVideoDisabled: bridgeSession ? 3 : Chiaki.settings.audioVideoDisabled
     property alias bridgeControls: bridgeControlsPane
 
     Pane {
         id: bridgeControlsPane
         objectName: "veyraBridgeControls"
-        readonly property bool controlPressed: bridgePsButton.pressed || bridgeReconnectCheckBox.pressed
-            || bridgeTrayButton.pressed || bridgeBackgroundButton.pressed || bridgeStopButton.pressed
-        enabled: Chiaki.window.bridgeControlsShown
-        visible: Chiaki.settings.veyraBridgeEnabled && opacity > 0
-        opacity: Chiaki.window.bridgeControlsShown ? 1 : 0
+        readonly property bool controlPressed: bridgeReconnectCheckBox.pressed || bridgeTrayButton.pressed
+            || bridgeBackgroundButton.pressed || bridgeStopButton.pressed
+        enabled: view.bridgeConnected || Chiaki.window.bridgeControlsShown
+        visible: view.bridgeSession && !view.sessionError && opacity > 0
+        opacity: enabled ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
         anchors.centerIn: parent
-        z: 100
-        padding: 24
-        width: Math.min(parent.width - 48, 560)
+        z: 1
+        padding: 20
+        width: Math.min(parent.width - 32, 600)
         background: Rectangle {
-            color: "#ee202124"
+            color: "#202938"
             radius: 12
-            border.color: "#505258"
+            border.color: "#3e4b5f"
         }
         ColumnLayout {
             anchors.fill: parent
-            spacing: 12
-            Label { text: "Veyra 手柄桥接模式"; font.pixelSize: 24; font.bold: true; color: "#ffffff" }
+            spacing: 8
+            Label { text: "Veyra 手柄桥接"; font.pixelSize: 24; font.bold: true; color: "#ffffff" }
             RowLayout {
                 spacing: 8
                 Rectangle {
                     width: 12; height: 12; radius: 6
-                    color: Chiaki.session && Chiaki.session.connected ? "#81c995" : (Chiaki.session && !view.sessionError ? "#e6c76a" : "#92969d")
+                    color: view.bridgeConnected ? "#81c995" : "#e6c76a"
                 }
                 Label {
-                    text: Chiaki.session && Chiaki.session.connected ? "PS5 已连接" : (Chiaki.session && !view.sessionError ? "PS5 连接中" : "PS5 已断开")
-                    font.pixelSize: 16
-                    color: "#d2d5da"
+                    objectName: "veyraBridgeHost"
+                    text: view.bridgeConnected ? "已连接 · %1".arg(Chiaki.session.bridgeHost || "PlayStation") : "正在连接主机…"
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    font.pixelSize: 18
+                    color: view.bridgeConnected ? "#a3e6af" : "#f3da97"
                 }
+            }
+            Label {
+                text: "游戏画面和声音由 Sunshine 串流，在 Moonlight 中观看和收听。"
+                color: "#d2d9e4"
+                font.pixelSize: 15
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
             }
             GridLayout {
+                visible: view.bridgeConnected
                 columns: 2
-                columnSpacing: 24
-                rowSpacing: 8
+                columnSpacing: 18
+                rowSpacing: 4
                 Layout.fillWidth: true
-                Label { text: "已识别手柄数"; color: "#b8bcc2"; font.pixelSize: 16 }
-                Label { text: Chiaki.controllers.length; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; font.bold: true; font.pixelSize: 16 }
-                Label { text: "手柄输入状态"; color: "#b8bcc2"; font.pixelSize: 16 }
-                Label { text: Chiaki.session ? Chiaki.session.bridgeInputStatus : "未连接"; Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; font.bold: true; font.pixelSize: 16 }
-            }
-            Button {
-                id: bridgePsButton
-                objectName: "veyraBridgeControl"
-                text: "PS 键"
-                Layout.fillWidth: true
-                Layout.preferredHeight: 48
-                Material.background: Material.accent
-                enabled: !!Chiaki.session
-                onClicked: {
-                    Chiaki.window.recenterBridgeCursor("ps_button")
-                    Chiaki.sessionGoHome()
+                Label { text: "手柄输入"; color: "#b8c3d2"; font.pixelSize: 16 }
+                Label {
+                    objectName: "veyraBridgeInput"
+                    text: Chiaki.session?.bridgeInputStatus ?? ""
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    color: "#ffffff"
+                    font.pixelSize: 16
+                }
+                Label { text: "触觉转震动"; color: "#b8c3d2"; font.pixelSize: 16 }
+                Label {
+                    objectName: "veyraBridgeRumble"
+                    text: ["关闭", "很弱", "弱", "普通", "强", "很强"][Chiaki.settings.rumbleHapticsIntensity] ?? "未知档位"
+                    color: "#ffffff"
+                    font.pixelSize: 16
                 }
             }
-            Label { text: "后台运行已启用；音视频由 Veyra 和采集卡提供。"; color: "#b8bcc2"; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+            RowLayout {
+                visible: view.bridgeConnected
+                Layout.fillWidth: true
+                spacing: 12
+                Button {
+                    objectName: "veyraBridgePs"
+                    text: "PS 键"
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 280
+                    Layout.preferredHeight: 64
+                    font.pixelSize: 22
+                    font.bold: true
+                    Material.foreground: "#ffffff"
+                    Material.background: down ? "#145579" : "#006fa8"
+                    onClicked: Chiaki.session?.PressBridgeButton(ChiakiSession.Ps)
+                }
+                Button {
+                    objectName: "veyraBridgeOptions"
+                    text: "OPTIONS"
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 160
+                    Layout.preferredHeight: 64
+                    font.pixelSize: 17
+                    Material.background: down ? "#35475e" : "#485b71"
+                    onClicked: Chiaki.session?.PressBridgeButton(ChiakiSession.Options)
+                }
+            }
+            Button {
+                id: bridgeStopButton
+                objectName: "veyraBridgeControl"
+                text: "停止桥接"
+                Layout.fillWidth: true
+                Layout.preferredHeight: view.bridgeConnected ? 56 : 44
+                font.pixelSize: 16
+                Material.background: down ? "#5c303c" : "#45303a"
+                onClicked: Chiaki.stopSession(false)
+            }
             CheckBox {
                 id: bridgeReconnectCheckBox
                 objectName: "veyraBridgeControl"
                 text: "自动重连（局域网）"
+                Layout.fillWidth: true
                 Layout.minimumHeight: 44
                 checked: Chiaki.settings.veyraAutoReconnect
                 onToggled: Chiaki.settings.veyraAutoReconnect = checked
@@ -107,30 +156,8 @@ Item {
                         Chiaki.window.showMinimized()
                     }
                 }
-                Button {
-                    id: bridgeStopButton
-                    objectName: "veyraBridgeControl"
-                    text: "停止桥接"
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 44
-                    flat: true
-                    onClicked: {
-                        Chiaki.window.recenterBridgeCursor("stop_bridge")
-                        Chiaki.stopSession(false)
-                    }
-                }
             }
         }
-    }
-
-    Label {
-        visible: Chiaki.settings.veyraBridgeEnabled
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 12
-        font.pixelSize: 16
-        color: "#d2d5da"
-        text: Chiaki.window.bridgeControlsShown ? "轻点面板外的空白区域可按下 PS 触控板" : "轻点屏幕可按下 PS 触控板，移动指针到窗口顶部可显示桥接面板"
     }
 
     readonly property var hostWindow: view.Window.window
@@ -278,7 +305,7 @@ Item {
     Rectangle {
         id: loadingView
         anchors.fill: parent
-        color: "black"
+        color: view.bridgeConnected ? "#111824" : "black"
         opacity: sessionError || sessionLoading || (view.effectiveAudioVideoDisabled & 0x02) ? 1.0 : 0.0
         visible: opacity
 
@@ -328,17 +355,19 @@ Item {
 
             Label {
                 id: audioVideoDisabledTitleLabel
+                objectName: "audioVideoDisabledTitle"
                 anchors {
                     bottom: spinner.top
                     horizontalCenter: spinner.horizontalCenter
                 }
                 text: (view.effectiveAudioVideoDisabled & 0x01) ? qsTr("Audio and Video Disabled") : qsTr("Video Disabled")
                 font.pixelSize: 24
-                visible: !sessionLoading && !sessionError && (view.effectiveAudioVideoDisabled & 0x02)
+                visible: !view.bridgeSession && !view.sessionLoading && !view.sessionError && (view.effectiveAudioVideoDisabled & 0x02)
             }
 
             Label {
                 id: audioVideoDisabledTextLabel
+                objectName: "audioVideoDisabledText"
                 anchors {
                     top: audioVideoDisabledTitleLabel.bottom
                     horizontalCenter: audioVideoDisabledTitleLabel.horizontalCenter
@@ -347,7 +376,7 @@ Item {
                 horizontalAlignment: Text.AlignHCenter
                 font.pixelSize: 20
                 text: (view.effectiveAudioVideoDisabled & 0x01) ? qsTr("You have disabled audio and video in your settings.\nTo re-enable change Audio/Video to Audio and Video Enabled in the General tab of the settings.") : qsTr("You have disabled video in your settings.\nTo re-enable change Audio/Video to Audio and Video Enabled in the General tab of the settings.")
-                visible: !sessionLoading && !sessionError && (view.effectiveAudioVideoDisabled & 0x02)
+                visible: !view.bridgeSession && !view.sessionLoading && !view.sessionError && (view.effectiveAudioVideoDisabled & 0x02)
             }
 
             Label {
@@ -1008,6 +1037,7 @@ Item {
 
     Item {
         id: menuView
+        z: 2
         anchors {
             left: parent.left
             right: parent.right

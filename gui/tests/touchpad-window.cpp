@@ -44,6 +44,12 @@ struct Controller
 
 class StreamSession : public QObject
 {
+    Q_OBJECT
+    Q_PROPERTY(bool veyraBridge READ IsVeyraBridge CONSTANT)
+    Q_PROPERTY(bool connected READ IsConnected NOTIFY ConnectedChanged)
+    Q_PROPERTY(QString bridgeHost MEMBER bridge_host CONSTANT)
+    Q_PROPERTY(QString bridgeInputStatus MEMBER bridge_input_status NOTIFY BridgeInputStatusChanged)
+
 public:
     explicit StreamSession(bool bridge) : veyra_bridge(bridge)
     {
@@ -77,8 +83,10 @@ public:
     }
 
     bool IsVeyraBridge() const { return veyra_bridge; }
+    bool IsConnected() const { return connected; }
+    void SetConnected(bool value) { connected = value; emit ConnectedChanged(); }
+    /* BRIDGE_BUTTON_API */
     ChiakiLog *GetChiakiLog() { return &log; }
-    void BridgeInputStatusChanged() {}
     void BlockInput(bool block);
     void HandleMouseMoveEvent(QMouseEvent *, qreal, qreal) { ++legacy_mouse_events; }
     void HandleMousePressEvent(QMouseEvent *) { ++legacy_mouse_events; }
@@ -100,6 +108,9 @@ public:
     void SendFeedbackState();
 
     const bool veyra_bridge;
+    bool connected = false;
+    const QString bridge_host = QStringLiteral("Test PlayStation");
+    uint32_t bridge_button_pulses = 0;
     ChiakiSession session = {};
     ChiakiLog log = {};
     int veyra_controller_id = -1;
@@ -116,20 +127,27 @@ public:
     const float PS_TOUCHPAD_MAX_X = 1919, PS_TOUCHPAD_MAX_Y = 1079;
     static constexpr int NEW_DPAD_TOUCH_INTERVAL_MS = 400;
     /* TOUCHPAD_FIELDS */
+
+signals:
+    void ConnectedChanged();
+    void BridgeInputStatusChanged();
 };
 
 class QuickWindow : public QQuickWindow
 {
 public:
     int pointer_events = 0;
+    bool dispatch_pointer_events = false;
 
     bool event(QEvent *event) override
     {
         if (event->isPointerEvent()) {
             if (event->type() != QEvent::MouseMove)
                 ++pointer_events;
-            event->ignore();
-            return true;
+            if (!dispatch_pointer_events) {
+                event->ignore();
+                return true;
+            }
         }
         return QQuickWindow::event(event);
     }
@@ -481,31 +499,34 @@ int main(int argc, char **argv)
     }
     qInfo("PASS system- and Qt-synthesized mouse taps start an immediate bridge touch");
 
+    qmlRegisterUncreatableType<StreamSession>("org.streetpea.chiaking", 1, 0, "ChiakiSession", {});
     QQmlEngine engine;
     engine.rootContext()->setContextProperty("testBridgeWindow", &window);
+    engine.rootContext()->setContextProperty("testSession", &bridge);
     QQmlComponent fixture(&engine);
     fixture.setData(R"qml(
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
 import QtQuick.Controls.Material
+import org.streetpea.chiaking
 Item {
     width: 1000; height: 500
     /* CURRENT_BRIDGE_CONTROLS */
-    property alias psClicks: testChiaki.psClicks
+    property alias stopped: testChiaki.stopped
+    property alias session: testChiaki.session
+    property alias rumble: testSettings.rumbleHapticsIntensity
     QtObject {
         id: testChiaki
         property var window: testBridgeWindow
-        property var controllers: []
-        property int psClicks: 0
-        function sessionGoHome() { psClicks++ }
+        property var session: testSession
+        property bool stopped: false
+        function stopSession(sleep) { stopped = !sleep }
         property QtObject settings: QtObject {
-            property bool veyraBridgeEnabled: true
+            id: testSettings
+            property int audioVideoDisabled: 3
             property bool veyraAutoReconnect: false
-        }
-        property QtObject session: QtObject {
-            property bool connected: true
-            property string bridgeInputStatus: ""
+            property int rumbleHapticsIntensity: 3
         }
     }
     StackView {
@@ -514,8 +535,10 @@ Item {
         initialItem: Item {
             id: view
             property bool sessionError: false
-            property alias bridgeControls: bridgeControlsPane
+            property bool sessionLoading: false
+            Item { id: spinner; anchors.centerIn: parent }
             /* BRIDGE_PANE */
+            /* BRIDGE_DISABLED_LABELS */
         }
     }
 }
@@ -534,12 +557,12 @@ Item {
                                                 panel->height() / 2)).toPoint();
     assert(panel->contains(panel->mapFromScene(blank)));
     const auto panel_items = panel->findChildren<QQuickItem *>();
-    const auto ps_button = std::find_if(panel_items.cbegin(), panel_items.cend(), [](const QQuickItem *item) {
+    const auto reconnect_box = std::find_if(panel_items.cbegin(), panel_items.cend(), [](const QQuickItem *item) {
         return item->metaObject()->indexOfSignal("clicked()") >= 0 &&
-            item->property("text").toString() == QStringLiteral("PS 键");
+            item->property("text").toString() == QStringLiteral("自动重连（局域网）");
     });
-    assert(ps_button != panel_items.cend());
-    const auto button = (*ps_button)->mapToScene((*ps_button)->boundingRect().center()).toPoint();
+    assert(reconnect_box != panel_items.cend());
+    const auto button = (*reconnect_box)->mapToScene((*reconnect_box)->boundingRect().center()).toPoint();
 
     const int before_blank_qml_events = window.quick_window->pointer_events;
     QTest::touchEvent(&window, device).press(0, blank).commit();
@@ -558,7 +581,7 @@ Item {
     send_mouse(window, QEvent::MouseButtonRelease, button, Qt::MouseEventSynthesizedBySystem);
     assert(sender.history_seq_num == before_panel);
     assert(window.quick_window->pointer_events == qml_events + 4);
-    qInfo("PASS native and synthesized PS button presses reach QML without creating a PS5 touch");
+    qInfo("PASS native and synthesized connecting-pane button presses reach QML without creating a PS5 touch");
 
     QTest::mouseMove(&window, button);
     assert(window.cursor().shape() == Qt::ArrowCursor);
@@ -577,7 +600,7 @@ Item {
 
     const QPoint center(window.width() / 2, window.height() / 2);
     assert(QQmlProperty::write(panel, "anchors.verticalCenterOffset", center.y() - button.y()));
-    assert((*ps_button)->contains((*ps_button)->mapFromScene(center)));
+    assert((*reconnect_box)->contains((*reconnect_box)->mapFromScene(center)));
     assert(QTest::qWaitForWindowActive(&window));
     QCursor::setPos(window.mapToGlobal(start));
     window.resetBridgePointerUi();
@@ -601,11 +624,10 @@ Item {
     QCursor::setPos(window.mapToGlobal(start));
     QTest::mouseMove(&window, start);
     assert(window.cursor().shape() == Qt::ArrowCursor);
-    assert(QMetaObject::invokeMethod(*ps_button, "clicked"));
-    assert(root->property("psClicks").toInt() == 1);
+    assert(QMetaObject::invokeMethod(*reconnect_box, "clicked"));
     assert(QCursor::pos() == window.mapToGlobal(center));
     assert(window.cursor().shape() == Qt::BlankCursor);
-    qInfo("PASS completing a bridge button click recenters the cursor and runs the original action");
+    qInfo("PASS completing a connecting-pane button click recenters the cursor");
 
     QTest::qWait(4100);
     assert(!window.bridgeControlsShown() && !panel->isEnabled());
@@ -645,11 +667,102 @@ Item {
     QCoreApplication::sendEvent(&window, &deactivate);
     qInfo("PASS bridge focus loss clears a touchpad gesture");
 
+    auto *ps = panel->findChild<QQuickItem *>("veyraBridgePs");
+    auto *options = panel->findChild<QQuickItem *>("veyraBridgeOptions");
+    auto *host_label = panel->findChild<QQuickItem *>("veyraBridgeHost");
+    auto *input_label = panel->findChild<QQuickItem *>("veyraBridgeInput");
+    auto *rumble_label = panel->findChild<QQuickItem *>("veyraBridgeRumble");
+    auto *disabled_title = root->findChild<QQuickItem *>("audioVideoDisabledTitle");
+    auto *disabled_text = root->findChild<QQuickItem *>("audioVideoDisabledText");
+    assert(ps && options && host_label && input_label && rumble_label && disabled_title && disabled_text);
+    assert(!ps->isVisible() && !options->isVisible());
+    assert(!disabled_title->isVisible() && !disabled_text->isVisible());
+    StreamSession regular(false);
+    assert(root->setProperty("session", QVariant::fromValue(&regular)));
+    assert(!panel->isVisible() && disabled_title->isVisible() && disabled_text->isVisible());
+    assert(root->setProperty("session", QVariant::fromValue(&bridge)));
+    // Enter the status page with the connecting pane already hidden.
+    window.setBridgeControlsShown(false, "test_idle");
+    xbox.state.buttons = CHIAKI_CONTROLLER_BUTTON_CROSS;
+    bridge.controllers.insert(xbox.GetDeviceID(), &xbox);
+    bridge.SetConnected(true);
+    bridge.SendFeedbackState();
+    QTest::qWait(220);
+    assert(panel->isVisible() && panel->isEnabled());
+    assert(!disabled_title->isVisible() && !disabled_text->isVisible());
+    assert(host_label->property("text").toString().contains(bridge.bridge_host));
+    assert(input_label->property("text").toString().contains(QStringLiteral("正在转发 · Test controller")));
+    assert(rumble_label->property("text").toString() == QStringLiteral("普通"));
+    assert(root->setProperty("rumble", 0));
+    assert(rumble_label->property("text").toString() == QStringLiteral("关闭"));
+    qInfo("PASS bridge status shows host, forwarding and rumble settings while ordinary sessions keep the disabled message");
+
+    window.quick_window->resize(window.size());
+    window.quick_window->dispatch_pointer_events = true;
+    window.quick_window->show();
+    QCoreApplication::processEvents();
+    const auto button_center = [](QQuickItem *item) {
+        return item->mapToScene(item->boundingRect().center()).toPoint();
+    };
+    window.bridge_cursor_anchor = button_center(ps);
+    window.bridge_controls_timer.start();
+    QTest::qWait(4100);
+    assert(panel->isVisible() && panel->isEnabled());
+    assert(ps->height() >= 56 && options->height() >= 56);
+
+    const auto check_button = [&](QQuickItem *item, uint32_t mask, uint8_t down, uint8_t up, bool touch) {
+        const auto position = button_center(item);
+        const auto before = sender.history_seq_num;
+        if (touch)
+            QTest::touchEvent(&window, device).press(0, position).commit();
+        else
+            QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, position);
+        assert(item->property("down").toBool());
+        assert(sender.history_seq_num == before);
+        if (touch)
+            QTest::touchEvent(&window, device).release(0, position).commit();
+        else
+            QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, position);
+        assert(!item->property("down").toBool());
+        expect_released(bridge, xbox.state.buttons | mask);
+        assert(sender.history_seq_num == before + 1);
+        assert(history_event(bridge, sender.history_packet_len - 1)[1] == down);
+        assert(QTest::qWaitFor([&] { return bridge.bridge_button_pulses == 0; }, 500));
+        expect_released(bridge, xbox.state.buttons);
+        assert(sender.history_seq_num == before + 2);
+        assert(history_event(bridge, sender.history_packet_len - 1)[1] == up);
+    };
+    for (const bool touch : {false, true}) {
+        check_button(ps, CHIAKI_CONTROLLER_BUTTON_PS, 0xae, 0x8e, touch);
+        check_button(options, CHIAKI_CONTROLLER_BUTTON_OPTIONS, 0xac, 0x8c, touch);
+    }
+    qInfo("PASS mouse and touch activate PS and OPTIONS with pressed feedback and encoded down/up edges after the idle timeout");
+
+    const auto before_stop = sender.history_seq_num;
+    QTest::touchEvent(&window, device).press(0, outside_panel).commit();
+    QTest::touchEvent(&window, device).release(0, outside_panel).commit();
+    const auto stop = std::find_if(panel_items.cbegin(), panel_items.cend(), [](const QQuickItem *item) {
+        return item->property("text").toString() == QStringLiteral("停止桥接");
+    });
+    assert(stop != panel_items.cend());
+    const auto stop_position = button_center(*stop);
+    QTest::touchEvent(&window, device).press(0, stop_position).commit();
+    QTest::touchEvent(&window, device).release(0, stop_position).commit();
+    assert(root->property("stopped").toBool());
+    assert(sender.history_seq_num == before_stop);
+    expect_released(bridge, xbox.state.buttons);
+    qInfo("PASS the status page accepts Stop Bridge and leaves blank-area touches out of controller feedback");
+    bridge.SetConnected(false);
+    bridge.controllers.clear();
+    bridge.SendFeedbackState();
+    window.bridge_cursor_anchor.reset();
+    window.quick_window->dispatch_pointer_events = false;
+    window.quick_window->hide();
+
     window.quick_item = nullptr;
     root.reset();
     check_overlay_grabs(window, engine);
 
-    StreamSession regular(false);
     window.session = &regular;
     QCursor::setPos(window.mapToGlobal(start));
     window.resetBridgePointerUi();
@@ -698,7 +811,7 @@ Item {
     assert(entries.contains("bridge_controls state=hidden reason=pointer_idle"));
     assert(entries.contains("bridge_controls state=shown reason=pointer_at_top"));
     assert(entries.contains("bridge_cursor action=recenter reason=session_start"));
-    assert(entries.contains("bridge_cursor action=recenter reason=ps_button"));
+    assert(entries.contains("bridge_cursor action=recenter reason=auto_reconnect"));
     assert(!entries.contains("reason=ordinary_session"));
     for (const auto *focus_event : {"WindowActivate", "WindowDeactivate", "FocusIn", "FocusOut"})
         assert(entries.contains(QByteArray("bridge_window event=") + focus_event + " active="));

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
-"""Run the offscreen touchpad checks on Linux without linking the GUI.
+"""Run the offscreen bridge controls and touchpad checks without linking the GUI.
 
 Requires Qt 6 Quick, Test, moc and the QtQuick Layouts and Controls/Material QML modules.
 Run with: python3 gui/tests/check-touchpad.py <configured CMake build directory>
@@ -36,6 +36,7 @@ def main():
     event = between(window, "bool QmlMainWindow::event(", "    case QEvent::Close:")
     key_cases = between(event, "    case QEvent::KeyPress:", "    case QEvent::TouchCancel:")
     implementations = "".join([
+        between(session, "void StreamSession::PressBridgeButton(", "void StreamSession::StartTouchpadPress()"),
         between(session, "void StreamSession::StartTouchpadPress()", "void StreamSession::HandleMousePressEvent"),
         between(session, "void StreamSession::BlockInput(", "void StreamSession::InitAudio("),
         between(window, "void QmlMainWindow::grabInput(", "void QmlMainWindow::requestOverlayUpdate()"),
@@ -47,13 +48,19 @@ def main():
         window_header, "    struct InputGrab {", "    int dropped_frames"))
     tests = tests.replace("/* BRIDGE_POINTER_METHODS */", between(
         window_header, "    void initBridgePointerUi();", "    bool throttleFramePresentation"))
+    tests = tests.replace("/* BRIDGE_BUTTON_API */", between(
+        header, "\t\tenum class BridgeButton", "\t\tQString GetBridgeHost()"))
     timer = between(session, "\tchiaki_controller_state_set_idle(&long_press_state);", "\ttouch_tracker=")
     tests = tests.replace("/* TOUCHPAD_TIMER */", timer.replace("connect_info.settings->GetTouchpadLongPressMs()", "400"))
     tests = tests.replace("/* IMPLEMENTATIONS */", implementations)
     tests = tests.replace("/* CURRENT_BRIDGE_CONTROLS */", between(
         main_view, "    readonly property Item bridgeControls:", "    readonly property bool preferSeparate"))
     tests = tests.replace("/* BRIDGE_PANE */", between(
-        qml, "    Pane {\n        id: bridgeControlsPane", "    Label {\n        visible: Chiaki.settings.veyraBridgeEnabled")
+        qml, "    readonly property bool bridgeSession:", "    readonly property var hostWindow:")
+        .replace("Chiaki.", "testChiaki."))
+    tests = tests.replace("/* BRIDGE_DISABLED_LABELS */", between(
+        qml, "            Label {\n                id: audioVideoDisabledTitleLabel",
+        "            Label {\n                id: errorTitleLabel")
         .replace("Chiaki.", "testChiaki."))
     tests = tests.replace("/* MENU_CONTROLLER */", between(
         qml, "    QtObject {\n        id: menuController", "    Rectangle {\n        id: loadingView")

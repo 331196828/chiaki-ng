@@ -2779,6 +2779,8 @@ void QmlMainWindow::initBridgePointerUi()
     bridge_controls_timer.setTimerType(Qt::PreciseTimer);
     bridge_controls_timer.setInterval(4000);
     connect(&bridge_controls_timer, &QTimer::timeout, this, [this] {
+        if (session && session->IsVeyraBridge() && session->IsConnected())
+            return;
         const auto *controls = bridgeControls();
         if (controls && controls->property("controlPressed").toBool()) {
             bridge_controls_timer.start();
@@ -2798,7 +2800,7 @@ void QmlMainWindow::resetBridgePointerUi()
     bridge_controls_timer.stop();
     bridge_control_touch_active = false;
     bridge_cursor_anchor.reset();
-    bridge_cursor_start_pending = session && session->IsVeyraBridge();
+    bridge_cursor_start_pending = session && session->IsVeyraBridge() && !session->IsConnected();
     setBridgeControlsShown(true, "session_start");
     if (bridge_cursor_start_pending) {
         bridge_controls_timer.start();
@@ -2826,7 +2828,7 @@ void QmlMainWindow::setBridgeControlsShown(bool shown, const char *reason)
 
 void QmlMainWindow::recenterBridgeCursor(const QString &reason)
 {
-    if (!session || !session->IsVeyraBridge())
+    if (!session || !session->IsVeyraBridge() || session->IsConnected())
         return;
     if (!isActive() || !isVisible() || windowState() == Qt::WindowMinimized || size().isEmpty()) {
         if constexpr (TouchpadDiagnosticsEnabled)
@@ -2851,7 +2853,8 @@ void QmlMainWindow::recenterBridgeCursor(const QString &reason)
 
 void QmlMainWindow::updateBridgeCursor(bool over_controls)
 {
-    const auto shape = !over_controls && input_grabs.isEmpty() && (bridge_cursor_anchor || settings->GetHideCursor())
+    const bool status_page = session && session->IsConnected();
+    const auto shape = !status_page && !over_controls && input_grabs.isEmpty() && (bridge_cursor_anchor || settings->GetHideCursor())
         ? Qt::BlankCursor : Qt::ArrowCursor;
     if (cursor().shape() != shape)
         setCursor(shape);
@@ -5365,6 +5368,16 @@ renderer_backend_ready:
             startup_video_visible_pending.storeRelease(0);
         }
         resetBridgePointerUi();
+        if (s && s->IsVeyraBridge()) {
+            connect(s, &StreamSession::ConnectedChanged, this, [this, s] {
+                if (session != s || !s->IsConnected())
+                    return;
+                bridge_controls_timer.stop();
+                bridge_cursor_anchor.reset();
+                bridge_cursor_start_pending = false;
+                updateBridgeCursor(false);
+            });
+        }
         if ((!s || !s->IsVeyraBridge()) && !has_video && cursor().shape() == Qt::BlankCursor)
             setCursor(Qt::ArrowCursor);
         if constexpr (TouchpadDiagnosticsEnabled) {
@@ -7832,6 +7845,7 @@ bool QmlMainWindow::event(QEvent *event)
     const auto type = event->type();
     const auto grab_count = input_grabs.size();
     const bool bridge_session = session && session->IsVeyraBridge();
+    const bool bridge_status_page = bridge_session && session->IsConnected();
     if constexpr (TouchpadDiagnosticsEnabled) {
         if (bridge_session && (type == QEvent::WindowActivate || type == QEvent::WindowDeactivate ||
                 type == QEvent::FocusIn || type == QEvent::FocusOut)) {
@@ -7851,7 +7865,7 @@ bool QmlMainWindow::event(QEvent *event)
     const bool touch_event = type == QEvent::TouchBegin || type == QEvent::TouchUpdate ||
         type == QEvent::TouchEnd || type == QEvent::TouchCancel;
     const bool log_pointer = TouchpadDiagnosticsEnabled && (event->isPointerEvent() || touch_event);
-    const bool gate_press = bridge_session && pointer_press;
+    const bool gate_press = bridge_session && !bridge_status_page && pointer_press;
     const bool update_bridge_cursor = bridge_session && mouse_event;
     // Qt can send a compatibility mouse press while QML is handling a direct touch on a control.
     const bool control_touch_mouse = bridge_control_touch_active && mouse_event &&
@@ -7875,7 +7889,7 @@ bool QmlMainWindow::event(QEvent *event)
             (position.toPoint() - *bridge_cursor_anchor).manhattanLength() <= 2;
         if (bridge_session && type == QEvent::MouseMove && !mouse_at_anchor)
             bridge_cursor_anchor.reset();
-        if (bridge_session && inside_window && !grab_count && !mouse_at_anchor && (mouse_event || touch_event)) {
+        if (bridge_session && !bridge_status_page && inside_window && !grab_count && !mouse_at_anchor && (mouse_event || touch_event)) {
             if (!bridge_controls_shown && type == QEvent::MouseMove && position.y() < 48 &&
                     static_cast<QMouseEvent *>(event)->buttons() == Qt::NoButton) {
                 setBridgeControlsShown(true, "pointer_at_top");
@@ -7923,6 +7937,8 @@ bool QmlMainWindow::event(QEvent *event)
         touchpad_route = "no_session";
     else if (grab_count && type != QEvent::WindowDeactivate)
         touchpad_route = "input_grabbed";
+    else if (bridge_status_page)
+        touchpad_route = "bridge_status_page";
     else if (bridge_session && mouse_event && !control_touch_mouse &&
             session->SuppressBridgeTouchpadMouse(static_cast<QMouseEvent *>(event)))
         touchpad_handled = true;
